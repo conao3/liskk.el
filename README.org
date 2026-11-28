@@ -54,6 +54,10 @@ Enable =liskk-mode= in any buffer to start using Japanese input:
 M-x liskk-mode
 #+end_src
 
+[[file:images/hiragana-input.png]]
+
+Hiragana input with the pending roman letters =ky= (sample text, =modus-operandi= theme).
+
 The mode indicator shows the current input state:
 - =[かな]= -- Hiragana mode
 - =[カナ]= -- Katakana mode
