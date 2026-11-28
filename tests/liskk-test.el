@@ -48,6 +48,18 @@
   (if liskk-debug-mode
       (or liskk-mode (liskk-mode +1))))
 
+(defun liskk-test-input (keys)
+  "Return the buffer text after typing KEYS in `liskk-mode'."
+  (with-temp-buffer
+    (liskk-mode 1)
+    (mapc (lambda (key)
+            (let ((last-command-event key))
+              (liskk-self-insert 1)))
+          keys)
+    (unless (and liskk-kana-mode (not liskk-abbrev-mode))
+      (error "Kana mode is not active"))
+    (buffer-string)))
+
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;;
 ;;  Test definition
@@ -56,6 +68,24 @@
 (describe "A suite"
   (it "contains a spec with an expectation"
       (expect t :to-be t)))
+
+(describe "liskk-self-insert"
+  (before-all
+    (setq liskk-preface-dict-path-list nil)
+    (setq liskk-personal-dict-path
+          (expand-file-name "liskk-test-missing.L" temporary-file-directory))
+    (setq liskk-shared-dict-path-list nil))
+
+  (it "inserts hiragana"
+    (expect (liskk-test-input "ka") :to-equal "か")
+    (expect (liskk-test-input "kyouhaiitenki") :to-equal "きょうはいいてんき"))
+
+  (dolist (key '("q" "Q" "l" "L" "X" "/" "@"))
+    (it (format "inserts nothing for %s and stays in kana mode" key)
+      (expect (liskk-test-input key) :to-equal "")
+      (expect (liskk-test-input (concat key "ka")) :to-equal "か")
+      (expect (liskk-test-input (concat "a" key)) :to-equal "あ")
+      (expect (liskk-test-input (concat "ka" key "n" key "ka")) :to-equal "かんか"))))
 
 ;; (cort-deftest liskk/layout-make
 ;;   '((:equal

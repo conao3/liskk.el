@@ -154,7 +154,7 @@ alistは次の形式である:
   <input>     := [string]; ルール実行のために必要な入力
   <next>      := [string]; ルール実行後に遷移する状態
   <output>    := [string]; ルール実行後に挿入される文字(列)(ひらがなで指定する)
-                   | [symbol]; ルール実行後に関数を実行する
+                   | [symbol]; ルール実行後に何も挿入しない
 
 <rule>の例:
   (\"a\" nil (\"あ ア\"))
@@ -165,7 +165,7 @@ alistは次の形式である:
   a  => あ
   ki => き
   tt => っt
-  q  => liskk-toggle-kana")
+  q  => 何も挿入しない")
 
 (defcustom liskk-rule-roman-kana-alist nil
   "Addtional conversionrule roman to kana.
@@ -300,7 +300,7 @@ LISKK は起動時にこの 2 変数を編集して `liskk-rule-tree' を作成�
       (goto-char (point-max))
       (insert (format "kana-insert: %s\n"
                       (truncate-string-to-width (prin1-to-string node) 60)))))
-  (when (nth 3 node)
+  (when (stringp (nth 3 node))
     (insert (nth 3 node)))
   (when (nth 2 node)
     (dolist (key (split-string (nth 2 node) "" 'omit))
