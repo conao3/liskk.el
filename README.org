@@ -10,19 +10,17 @@
 
 #+html: <h1>liskk.el</h1>
 
-A lightweight Japanese input method for Emacs, inspired by [[https://github.com/skk-dev/ddskk][DDSKK]].
+A lightweight hiragana input method for Emacs, inspired by [[https://github.com/skk-dev/ddskk][DDSKK]].
 
 * Overview
 
-=liskk= provides Simple Kana to Kanji conversion (SKK) functionality for Emacs. The name comes from "risk" -- this project is experimental but offers a fresh take on Japanese input in Emacs.
+=liskk= turns roman letters into hiragana as you type in Emacs. The name comes from "risk" -- this project is experimental but offers a fresh take on Japanese input in Emacs.
 
 ** Features
 
-- Roman-to-kana conversion with customizable rules
-- Support for hiragana, katakana, and half-width katakana
-- Compatible with standard SKK dictionary files
-- Automatic dictionary download from the =liskk-dict.el= repository
-- Lightweight alternative to DDSKK
+- Roman-to-hiragana input with customizable rules
+- Pending roman letters shown at point until they form a kana
+- Japanese brackets and symbols, such as =[= for =「= and =z.= for =…=
 
 ** Requirements
 
@@ -51,7 +49,7 @@ Clone the repository and add it to your =load-path=:
 
 * Usage
 
-Enable =liskk-mode= in any buffer to start using Japanese input:
+Enable =liskk-mode= in any buffer to start typing hiragana:
 
 #+begin_src emacs-lisp
 M-x liskk-mode
@@ -61,35 +59,32 @@ M-x liskk-mode
 
 Hiragana input with the pending roman letters =ky= (sample text, =modus-operandi= theme).
 
-The mode indicator shows the current input state:
-- =[かな]= -- Hiragana mode
-- =[カナ]= -- Katakana mode
-- =[半カナ]= -- Half-width katakana mode
+The mode line shows =liskk= while the mode is on. The keys =q=, =Q=, =l=, =L=, =X=, =/= and =@= are reserved and insert nothing on their own. Run =M-x liskk-mode= again to turn the mode off.
 
 * Configuration
 
 ** Custom Conversion Rules
 
-You can extend the default roman-to-kana rules:
+You can extend the default roman-to-hiragana rules. Each rule is a list of the keys to type, the keys to carry over to the next input (or =nil=), and the string to insert:
 
 #+begin_src emacs-lisp
 (setq liskk-rule-roman-kana-alist
-  '(("hh" "h" ("ッ" . "っ"))
-    ("@" nil "＠")))
+  '((roman . (("hh" "h" "っ")
+              ("@" nil "＠")))))
 #+end_src
 
-After modifying rules, restart liskk with =M-x liskk-restart=.
+Set the rules before you enable =liskk-mode= for the first time in an Emacs session. To apply later changes, restart Emacs.
 
 ** Dictionary Settings
 
-Configure dictionary paths to customize your setup:
+The first time you enable =liskk-mode= in an Emacs session, it loads the dictionary files below into hidden buffers. A shared dictionary with a well-known name, such as =SKK-JISYO.L=, is downloaded from the =liskk-dict.el= repository when the file is missing. Hiragana input works without any dictionary.
 
 #+begin_src emacs-lisp
-;; Personal dictionary (saved automatically)
+;; Personal dictionary
 (setq liskk-personal-dict-path
   (locate-user-emacs-file "liskk/personal.L"))
 
-;; Shared dictionaries (searched after personal dictionary)
+;; Shared dictionaries (nil skips the download)
 (setq liskk-shared-dict-path-list
   (list (locate-user-emacs-file "liskk/SKK-JISYO.L")))
 #+end_src
