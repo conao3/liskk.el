@@ -85,7 +85,18 @@
       (expect (liskk-test-input key) :to-equal "")
       (expect (liskk-test-input (concat key "ka")) :to-equal "か")
       (expect (liskk-test-input (concat "a" key)) :to-equal "あ")
-      (expect (liskk-test-input (concat "ka" key "n" key "ka")) :to-equal "かんか"))))
+      (expect (liskk-test-input (concat "ka" key "n" key "ka")) :to-equal "かんか")))
+
+  (dolist (key (mapcar #'char-to-string " ABCDEFGHIJKMNOPRSTUVWYZ"))
+    (it (format "inserts %S as it is" key)
+      (expect (liskk-test-input key) :to-equal key)
+      (expect (liskk-test-input (concat "ka" key "ka")) :to-equal (concat "か" key "か"))
+      (expect (liskk-test-input (concat "n" key "ka")) :to-equal (concat "ん" key "か"))
+      (expect (liskk-test-input (concat "k" key "a")) :to-equal (concat key "あ"))))
+
+  (it "keeps the rules that contain a space or a capital letter"
+    (expect (liskk-test-input "z ") :to-equal "　")
+    (expect (liskk-test-input "zL") :to-equal "⇒")))
 
 ;; (cort-deftest liskk/layout-make
 ;;   '((:equal

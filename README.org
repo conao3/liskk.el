@@ -59,7 +59,7 @@ M-x liskk-mode
 
 Hiragana input with the pending roman letters =ky= (sample text, =modus-operandi= theme).
 
-The mode line shows =liskk= while the mode is on. The keys =q=, =Q=, =l=, =L=, =X=, =/= and =@= are reserved and insert nothing on their own. Run =M-x liskk-mode= again to turn the mode off.
+The mode line shows =liskk= while the mode is on. The keys =q=, =Q=, =l=, =L=, =X=, =/= and =@= are reserved and insert nothing on their own. Space and the capital letters without a rule, such as =A=, are inserted as they are. Run =M-x liskk-mode= again to turn the mode off.
 
 * Configuration
 
