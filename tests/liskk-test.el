@@ -119,6 +119,32 @@
       (liskk-compile-rule-tree-make 'roman)
       (expect liskk-rule-tree :to-equal tree))))
 
+(describe "liskk-mode"
+  (it "enables kana mode only in the current buffer"
+    (with-temp-buffer
+      (liskk-mode 1)
+      (expect liskk-kana-mode :to-be-truthy)
+      (with-temp-buffer
+        (expect liskk-kana-mode :not :to-be-truthy)
+        (expect (key-binding "a") :to-be #'self-insert-command))))
+
+  (it "keeps kana mode in the other buffers when it is turned off"
+    (with-temp-buffer
+      (liskk-mode 1)
+      (with-temp-buffer
+        (liskk-mode 1)
+        (liskk-mode -1)
+        (expect liskk-kana-mode :not :to-be-truthy))
+      (expect liskk-kana-mode :to-be-truthy)
+      (expect (key-binding "a") :to-be #'liskk-self-insert)))
+
+  (it "leaves kana mode when the major mode changes"
+    (with-temp-buffer
+      (liskk-mode 1)
+      (text-mode)
+      (expect liskk-mode :not :to-be-truthy)
+      (expect liskk-kana-mode :not :to-be-truthy))))
+
 ;; (cort-deftest liskk/layout-make
 ;;   '((:equal
 ;;      (liskk-rule-layout-make

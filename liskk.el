@@ -553,7 +553,7 @@ Treeは次の形式である:
     ,@(mapcan
        (lambda (elm)
          (let ((sym (intern (format "liskk-%s-mode" (symbol-name elm)))))
-           `((defvar ,sym nil
+           `((defvar-local ,sym nil
                ,(format "Non-nil if %s is enabled.
 Use the command to change this variable." (symbol-name sym)))
              (defun ,sym (&optional arg)
