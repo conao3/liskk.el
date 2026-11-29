@@ -98,6 +98,27 @@
     (expect (liskk-test-input "z ") :to-equal "　")
     (expect (liskk-test-input "zL") :to-equal "⇒")))
 
+(describe "liskk-compile-rule-tree-make"
+  (after-each
+    (setq liskk-rule-roman-kana-alist nil)
+    (liskk-compile-rule-tree-make 'roman))
+
+  (it "applies the rules in `liskk-rule-roman-kana-alist'"
+    (setq liskk-rule-roman-kana-alist '((roman . (("hh" "h" "ッ") ("@" nil "＠")))))
+    (liskk-compile-rule-tree-make 'roman)
+    (expect (liskk-test-input "hha") :to-equal "ッは")
+    (expect (liskk-test-input "@") :to-equal "＠"))
+
+  (it "removes the previous rules"
+    (liskk-compile-rule-tree-make 'roman)
+    (let ((tree (copy-tree liskk-rule-tree)))
+      (setq liskk-rule-roman-kana-alist '((roman . (("A" nil "甲") ("kxq" nil "乙")))))
+      (liskk-compile-rule-tree-make 'roman)
+      (expect liskk-rule-tree :not :to-equal tree)
+      (setq liskk-rule-roman-kana-alist nil)
+      (liskk-compile-rule-tree-make 'roman)
+      (expect liskk-rule-tree :to-equal tree))))
+
 ;; (cort-deftest liskk/layout-make
 ;;   '((:equal
 ;;      (liskk-rule-layout-make

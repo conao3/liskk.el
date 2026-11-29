@@ -73,7 +73,11 @@ You can extend the default roman-to-hiragana rules. Each rule is a list of the k
               ("@" nil "＠")))))
 #+end_src
 
-Set the rules before you enable =liskk-mode= for the first time in an Emacs session. To apply later changes, restart Emacs.
+The rules are read when you enable =liskk-mode= for the first time in an Emacs session. To apply later changes, evaluate this form, which rebuilds the rules:
+
+#+begin_src emacs-lisp
+(liskk-compile-rule-tree-make 'roman)
+#+end_src
 
 ** Dictionary Settings
 

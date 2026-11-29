@@ -172,7 +172,8 @@ alistは次の形式である:
 
 *状態遷移規則のリストで、ユーザの追加設定用の変数。
 
-この変数は、`liskk-rom-kana-base-rule-alist' と同様の書式を満たす必要がある。
+この変数は、`liskk-rule-roman-kana-base-alist' と同じく、入力方法のシンボルを
+キーとするalistである。
 
 LISKK は起動時にこの 2 変数を編集して `liskk-rule-tree' を作成するが、
 `liskk-rule-roman-kana-alist' の規則は `liskk-rule-roman-kana-base-alist' の規則よりも
@@ -181,22 +182,21 @@ LISKK は起動時にこの 2 変数を編集して `liskk-rule-tree' を作成�
 ユーザは、追加したい規則を、例えば
 
     (setq liskk-rule-roman-kana-alist
-      '((\"hh\" \"h\" (\"ッ\" . \"っ\"))
-        (\"@\" nil \"＠\")
-        ...
-        ))
+      \\='((roman . ((\"hh\" \"h\" \"っ\")
+                 (\"@\" nil \"＠\")))))
 
 上記のように設定することができる。
 
-`@' で `liskk-today' (当日の日付の入力) を起動する代りに `＠' を入
-力したい場合は、`liskk-rule-roman-kana-alist' に
+`@' で `＠' を入力したい場合は、`liskk-rule-roman-kana-alist' の `roman' の規則に
 
     (\"@\" nil \"＠\")
 
 という要素を加える。
 
-もし、LISKK を起動した後で `liskk-rule-roman-kana' を変更した場合、その設
-定を反映させるには \\[liskk-restart] を実行する必要がある。"
+もし、LISKK を起動した後で `liskk-rule-roman-kana-alist' を変更した場合、その設
+定を反映させるには次の式を評価する必要がある。
+
+    (liskk-compile-rule-tree-make \\='roman)"
   :type '(repeat
           (cons (symbol :tag "入力方法")
                 (list :tag "ルール"
@@ -483,7 +483,7 @@ Treeは次の形式である:
 
 なお、<key>がnilの場合、その葉は根であり、
 <str>や<out>がnilの場合、その葉によって挿入される文字列はないことを示す。"
-  (setq liskk-rule-tree '(nil nil nil nil nil))
+  (setq liskk-rule-tree (list nil nil nil nil nil))
   (mapc
    (lambda (elm)
      (liskk-compile-rule-tree-add liskk-rule-tree (car elm) elm))
