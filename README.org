@@ -60,6 +60,11 @@ M-x liskk-mode
 
 Hiragana input with the pending roman letters =ky= (sample text, =modus-operandi= theme).
 
+#+attr_html: :alt The second of three candidates is selected for kanji
+[[file:images/kanji-candidate.png]]
+
+Candidate selection after pressing =SPC= twice (sample dictionary, =modus-operandi= theme).
+
 | Keys | Action |
 |-
 | =Kanji SPC= | Start a reading with an uppercase letter and look up =かんじ=. |
