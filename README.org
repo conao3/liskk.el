@@ -65,12 +65,19 @@ Hiragana input with the pending roman letters =ky= (sample text, =modus-operandi
 
 Candidate selection after pressing =SPC= twice (sample dictionary, =modus-operandi= theme).
 
+#+attr_html: :alt Three numbered candidates for kanji in the Emacs completion list
+[[file:images/numbered-candidates.png]]
+
+Numbered candidate list opened with =TAB= (sample dictionary, =modus-operandi= theme).
+
 | Keys | Action |
 |-
 | =Kanji SPC= | Start a reading with an uppercase letter and look up =かんじ=. |
 | =KaKu= | Mark =く= as okurigana and look up =かk= automatically. |
 | =SPC= / =x= | Cycle to the next or previous candidate. |
 | =RET= / =C-g= | Commit the candidate or cancel the composition. |
+| =TAB= | Open the numbered candidate list. Type a number and press =RET=. |
+| =C-c C-r= | Register another word for the current reading. |
 | =DEL= | Edit the reading, or return from candidate selection to the reading. |
 | =q= | Toggle hiragana and katakana. |
 | =l= / =L= | Switch to ASCII or full-width Latin input. |
@@ -80,7 +87,10 @@ Candidate selection after pressing =SPC= twice (sample dictionary, =modus-operan
 Use =Q= to start a reading without capitalizing the first letter.
 Run =M-x liskk-toggle-halfwidth-kana= for half-width katakana.
 The mode line shows the current input style, for example =liskk[かな]=.
-When a reading has no match, =RET= commits the unconverted reading.
+When a reading has no match, Liskk opens a registration prompt if a personal
+dictionary is configured. Type the word and press =RET=. For okurigana,
+enter the stem only. =C-g= closes registration and returns to the reading,
+where =RET= commits it as kana.
 Run =M-x liskk-mode= again to turn the mode off.
 
 * Configuration
@@ -103,7 +113,10 @@ The rules are read when you enable =liskk-mode= for the first time in an Emacs s
 
 ** Dictionary Settings
 
-The first time you enable =liskk-mode= in an Emacs session, it loads the dictionary files below into hidden buffers. A shared dictionary with a well-known name, such as =SKK-JISYO.L=, is downloaded from the =liskk-dict.el= repository when the file is missing. Hiragana input works without any dictionary. Liskk searches UTF-8 and EUC-JP dictionaries in preface, personal, and shared order. Run =M-x liskk-prepare-dict= after changing the paths. Personal dictionaries are read only.
+The first time you enable =liskk-mode= in an Emacs session, it loads the dictionary files below into hidden buffers. A shared dictionary with a well-known name, such as =SKK-JISYO.L=, is downloaded from the =liskk-dict.el= repository when the file is missing. Hiragana input works without any dictionary. Liskk searches UTF-8 and EUC-JP dictionaries in preface, personal, and shared order. Run =M-x liskk-prepare-dict= after changing the paths. Confirming or registering a candidate saves it at the front of its personal
+dictionary entry. The preface dictionary keeps priority over learned
+candidates. Set =liskk-personal-dict-path= to =nil= to disable registration
+and learning.
 
 #+begin_src emacs-lisp
 ;; Personal dictionary

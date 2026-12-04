@@ -123,7 +123,7 @@ Non-nilであれば、指定された辞書を検索のためバッファに読�
 
 (defcustom liskk-personal-dict-path
   (locate-user-emacs-file "liskk/personal.L")
-  "Path to the personal dictionary, or nil to skip it."
+  "Path to the writable personal dictionary, or nil to disable learning."
   :type '(choice file (const nil))
   :group 'liskk)
 
@@ -216,6 +216,7 @@ LISKK は起動時にこの 2 変数を編集して `liskk-rule-tree' を作成�
 (defvar liskk-ascii-mode)
 (defvar liskk-abbrev-mode)
 (defvar liskk-rule-tree nil)
+(defvar liskk--registering nil)
 (defvar-local liskk-internal-type 0)
 (defvar-local liskk-current-rule-node nil)
 (defvar-local liskk--roman "")
@@ -234,6 +235,10 @@ LISKK は起動時にこの 2 変数を編集して `liskk-rule-tree' を作成�
   (when (or liskk--reading liskk-current-rule-node)
     command))
 
+(defun liskk--while-selecting (command)
+  "Return COMMAND only while there are candidates."
+  (when liskk--candidates command))
+
 (defun liskk--input-map (composition)
   "Create an input keymap, with COMPOSITION controls when enabled."
   (let ((map (make-sparse-keymap)))
@@ -245,9 +250,14 @@ LISKK は起動時にこの 2 変数を編集して `liskk-rule-tree' を作成�
                          ("<return>" . liskk-return)
                          ("DEL" . liskk-backward-delete)
                          ("<backspace>" . liskk-backward-delete)
-                         ("C-g" . liskk-cancel)))
+                         ("C-g" . liskk-cancel)
+                         ("C-c C-r" . liskk-register-word)))
         (define-key map (kbd (car binding))
-          (list 'menu-item "" (cdr binding) :filter #'liskk--while-composing))))
+          (list 'menu-item "" (cdr binding) :filter #'liskk--while-composing)))
+      (dolist (key '("TAB" "<tab>"))
+        (define-key map (kbd key)
+          (list 'menu-item "" #'liskk-select-candidate
+                :filter #'liskk--while-selecting))))
     map))
 
 (defvar liskk-kana-mode-map (liskk--input-map t)
@@ -328,7 +338,8 @@ LISKK は起動時にこの 2 変数を編集して `liskk-rule-tree' を作成�
 (defun liskk--pre-command ()
   "Clear pending input before leaving the composition."
   (unless (memq this-command '(liskk-self-insert liskk-return
-                                liskk-backward-delete liskk-cancel))
+                                liskk-backward-delete liskk-cancel
+                                liskk-select-candidate liskk-register-word))
     (liskk--finish-input)))
 
 (defun liskk--emit-kana (text)
@@ -380,31 +391,99 @@ LISKK は起動時にこの 2 変数を編集して `liskk-rule-tree' を作成�
     (unless (equal roman "")
       (liskk--emit-kana (if (stringp out) out roman)))))
 
+(defun liskk--dictionary-key ()
+  "Return the SKK key for the current reading."
+  (if liskk--okuri-start
+      (concat (substring liskk--reading 0 liskk--okuri-start)
+              (string liskk--okuri-key))
+    liskk--reading))
+
+(defun liskk--valid-dictionary-key-p (key)
+  "Return non-nil if KEY can be stored in an SKK dictionary."
+  (and key (not (equal key "")) (not (string-match-p "[[:space:];]" key))))
+
 (defun liskk--convert ()
-  "Look up the current reading and enter candidate selection."
+  "Look up the reading or offer to register a missing word."
   (unless liskk-abbrev-mode
     (liskk--flush-roman))
-  (let* ((okuri (liskk--okuri))
-         (key (if liskk--okuri-start
-                  (concat (substring liskk--reading 0 liskk--okuri-start)
-                          (string liskk--okuri-key))
-                liskk--reading)))
+  (let ((key (liskk--dictionary-key)))
     (unless (equal key "")
-      (setq liskk--candidates (liskk--dict-candidates key okuri)
+      (setq liskk--candidates (liskk--dict-candidates key (liskk--okuri))
             liskk--candidate-index 0)
       (unless liskk--candidates
-        (message "Liskk: no candidate for %s%s" key (or okuri ""))))))
+        (if (and liskk-personal-dict-path
+                 (not liskk--registering)
+                 (liskk--valid-dictionary-key-p key))
+            (liskk-register-word)
+          (message "Liskk: no candidate for %s" key))))))
 
-(defun liskk--commit ()
-  "Insert the selected candidate or unconverted reading."
-  (unless (or liskk--candidates liskk-abbrev-mode)
+(defun liskk--commit (&optional word)
+  "Insert WORD, the selected candidate, or the unconverted reading."
+  (unless (or word liskk--candidates liskk-abbrev-mode)
     (liskk--flush-roman))
-  (insert (if liskk--candidates (liskk--candidate) liskk--reading))
-  (liskk--finish-input))
+  (let ((candidate (or word (nth liskk--candidate-index liskk--candidates)))
+        (key (liskk--dictionary-key))
+        (okuri (liskk--okuri)))
+    (insert (if candidate (concat candidate okuri) liskk--reading))
+    (liskk--finish-input)
+    (when (and candidate liskk-personal-dict-path)
+      (condition-case err
+          (liskk--remember-candidate key okuri candidate)
+        (error (message "Liskk: %s" (error-message-string err)))))))
+
+(defun liskk-register-word ()
+  "Read a new word for the current reading and commit it."
+  (interactive)
+  (unless (and liskk-personal-dict-path liskk--reading (not liskk--registering))
+    (user-error "A reading and a personal dictionary are required"))
+  (liskk--flush-roman)
+  (let ((key (liskk--dictionary-key))
+        (okuri (liskk--okuri)))
+    (unless (liskk--valid-dictionary-key-p key)
+      (user-error "Enter a valid SKK reading before registering"))
+    (liskk--show-input)
+    (let* ((liskk--registering t)
+           (prompt (if okuri
+                       (format "Register %s (stem, followed by %s): " key okuri)
+                     (format "Register %s: " key)))
+           (word (condition-case nil
+                     (minibuffer-with-setup-hook (lambda () (liskk-mode 1))
+                       (read-string prompt))
+                   (quit nil))))
+      (when (and word (not (equal word "")))
+        (liskk--commit word)))))
+
+(defun liskk-select-candidate ()
+  "List numbered candidates and commit the selected word."
+  (interactive)
+  (when liskk--candidates
+    (let* ((enable-recursive-minibuffers t)
+           (index 0)
+           (okuri (liskk--okuri))
+           (choices (mapcar (lambda (word) (cons (number-to-string (cl-incf index)) word))
+                            liskk--candidates))
+           (table
+            (lambda (input predicate action)
+              (if (eq action 'metadata)
+                  (list 'metadata
+                        (cons 'annotation-function
+                              (lambda (number)
+                                (concat "  " (cdr (assoc number choices)) okuri)))
+                        (cons 'display-sort-function #'identity))
+                (complete-with-action action choices input predicate))))
+           (selected
+            (condition-case nil
+                (minibuffer-with-setup-hook #'minibuffer-completion-help
+                  (completing-read "Liskk candidate: " table nil t nil nil
+                                   (car (nth liskk--candidate-index choices))))
+              (quit nil))))
+      (when selected
+        (liskk--commit (cdr (assoc selected choices)))))))
 
 (defun liskk--kana-key (key)
   "Process KEY, including conversion points and okurigana."
-  (let ((lower (downcase key)))
+  (let ((lower (downcase key))
+        (old-okuri (liskk--okuri)))
     (if (and (<= ?A key ?Z)
              (not (assoc key (nth 4 (or liskk-current-rule-node liskk-rule-tree))))
              (assoc lower (nth 4 liskk-rule-tree)))
@@ -419,6 +498,7 @@ LISKK は起動時にこの 2 変数を編集して `liskk-rule-tree' を作成�
       (liskk-kana-input key))
     (when (and liskk--okuri-start
                (not liskk-current-rule-node)
+               (or (null old-okuri) (equal old-okuri ""))
                (> (length liskk--reading) liskk--okuri-start))
       (liskk--convert))))
 
@@ -462,7 +542,9 @@ LISKK は起動時にこの 2 変数を編集して `liskk-rule-tree' を作成�
       (liskk--commit)
     (liskk--flush-roman)
     (liskk--show-input)
-    (call-interactively #'newline)))
+    (if (minibufferp)
+        (exit-minibuffer)
+      (call-interactively #'newline))))
 
 (defun liskk-cancel ()
   "Discard pending input, or run keyboard quit."
@@ -555,6 +637,15 @@ Treeは次の形式である:
 (defvar liskk--dict-buffers nil
   "Dictionary buffers in lookup order.")
 
+(defvar-local liskk--dictionary-path nil)
+
+(defun liskk--read-dictionary-file (file)
+  "Insert FILE and return its detected coding system."
+  (let ((coding-system-for-read 'undecided))
+    (with-coding-priority '(utf-8 japanese-iso-8bit)
+      (insert-file-contents file)))
+  last-coding-system-used)
+
 (defun liskk-prepare-dict ()
   "Load configured SKK dictionaries in lookup order.
 Download missing dictionaries with well-known names."
@@ -580,14 +671,16 @@ Download missing dictionaries with well-known names."
     (unwind-protect
         (progn
           (dolist (path paths)
-            (when (and path (file-regular-p path) (file-readable-p path))
-              (let ((buffer (generate-new-buffer
+            (when (and path (or (equal path liskk-personal-dict-path)
+                                (and (file-regular-p path) (file-readable-p path))))
+              (let ((file (file-truename path))
+                    (buffer (generate-new-buffer
                              (format liskk-dict-buffer-name (1+ (length buffers))))))
                 (push buffer buffers)
                 (with-current-buffer buffer
-                  (let ((coding-system-for-read 'undecided))
-                    (with-coding-priority '(utf-8 japanese-iso-8bit)
-                      (insert-file-contents path)))
+                  (setq liskk--dictionary-path file)
+                  (when (and (file-regular-p file) (file-readable-p file))
+                    (liskk--read-dictionary-file file))
                   (set-buffer-modified-p nil)
                   (setq buffer-read-only t)))))
           (setq liskk--dict-buffers (nreverse buffers)
@@ -609,6 +702,137 @@ Interpret SKK concat expressions containing only string literals as data."
                 (apply #'concat (cdr form))))
           (error nil))
       word)))
+
+(defun liskk--encode-dict-word (word)
+  "Encode WORD as an SKK candidate field."
+  (if (or (string-match-p "[/;\n\r]" word)
+          (string-prefix-p "[" word)
+          (equal word "]")
+          (string-prefix-p "(concat " word))
+      (let* ((print-escape-newlines t)
+             (quoted (prin1-to-string word))
+             (escaped (replace-regexp-in-string
+                       "[/;\r]"
+                       (lambda (char)
+                         (cdr (assoc char '(("/" . "\\057") (";" . "\\073") ("\r" . "\\015")))))
+                       quoted t t)))
+        (concat "(concat " escaped ")"))
+    word))
+
+(defun liskk--promote-dict-word (word fields)
+  "Place WORD first in FIELDS while retaining its annotation."
+  (let ((stored (cl-find-if (lambda (field) (equal word (liskk--dict-word field)))
+                            fields)))
+    (cons (or stored (liskk--encode-dict-word word))
+          (cl-remove-if (lambda (field) (equal word (liskk--dict-word field)))
+                        fields))))
+
+(defun liskk--updated-dict-fields (fields okuri word)
+  "Return FIELDS with WORD promoted for OKURI."
+  (let* ((block-start (cl-position-if (lambda (field) (string-prefix-p "[" field)) fields))
+         (plain (cl-subseq fields 0 block-start))
+         (blocks (and block-start (nthcdr block-start fields))))
+    (when okuri
+      (let* ((label (concat "[" okuri))
+             (start (cl-position label blocks :test #'equal))
+             (end (and start (cl-position "]" blocks :start (1+ start) :test #'equal))))
+        (setq blocks
+              (if end
+                  (append (cl-subseq blocks 0 (1+ start))
+                          (liskk--promote-dict-word word (cl-subseq blocks (1+ start) end))
+                          (nthcdr end blocks))
+                (append (list label (liskk--encode-dict-word word) "]") blocks)))))
+    (append (liskk--promote-dict-word word plain) blocks)))
+
+(defun liskk--update-dict-entry (key okuri word)
+  "In the current dictionary buffer, promote WORD for KEY and OKURI."
+  (let ((case-fold-search nil)
+        (pattern (concat "^" (regexp-quote key) "[ \t]+/"))
+        (header (if okuri ";; okuri-ari entries." ";; okuri-nasi entries.")))
+    (goto-char (point-min))
+    (if (re-search-forward pattern nil t)
+        (let* ((end (line-end-position))
+               (old (buffer-substring-no-properties (point) end))
+               (fields (liskk--updated-dict-fields (split-string old "/" t) okuri word))
+               (new (concat (mapconcat #'identity fields "/") "/")))
+          (unless (equal old new)
+            (delete-region (point) end)
+            (insert new)))
+      (when (eobp)
+        (insert ";; okuri-ari entries.\n;; okuri-nasi entries.\n")
+        (goto-char (point-min)))
+      (if (search-forward header nil t)
+          (forward-line 1)
+        (goto-char (point-max))
+        (unless (bolp) (insert "\n"))
+        (insert header "\n"))
+      (insert key " /" (mapconcat #'identity
+                                   (liskk--updated-dict-fields nil okuri word) "/")
+              "/\n"))))
+
+(defun liskk--dictionary-file-stamp (file)
+  "Return modification and change times, size, inode, and device for FILE."
+  (let ((attributes (file-attributes file)))
+    (when attributes
+      (list (nth 5 attributes) (nth 6 attributes) (nth 7 attributes)
+            (nth 10 attributes) (nth 11 attributes)))))
+
+(defun liskk--write-personal-dictionary (file coding attributes)
+  "Write the buffer to FILE using CODING if ATTRIBUTES still match."
+  (when (unencodable-char-position (point-min) (point-max) coding)
+    (error "The personal dictionary encoding cannot represent this word"))
+  (let ((temp (make-temp-file (expand-file-name ".liskk-" (file-name-directory file))))
+        (coding-system-for-write coding))
+    (unwind-protect
+        (progn
+          (when (file-exists-p file)
+            (set-file-modes temp (file-modes file)))
+          (write-region (point-min) (point-max) temp nil 'silent)
+          (unless (equal attributes (liskk--dictionary-file-stamp file))
+            (user-error "The personal dictionary changed during saving"))
+          (rename-file temp file t))
+      (when (file-exists-p temp) (delete-file temp)))))
+
+(defun liskk--remember-candidate (key okuri word)
+  "Promote WORD for KEY and OKURI in the personal dictionary."
+  (unless (liskk--valid-dictionary-key-p key)
+    (error "This reading cannot be written to an SKK dictionary"))
+  (let* ((file (file-truename liskk-personal-dict-path))
+         (existing (get-file-buffer file))
+         (locked (file-locked-p file))
+         (create-lockfiles t)
+         snapshot)
+    (when (or (stringp locked) (and existing (buffer-modified-p existing)))
+      (user-error "The personal dictionary is being edited"))
+    (when (and (file-exists-p file) (not (file-regular-p file)))
+      (user-error "The personal dictionary path must be a regular file"))
+    (make-directory (file-name-directory file) t)
+    (setq snapshot
+          (with-temp-buffer
+            (set-buffer-modified-p t)
+            (unless locked (lock-buffer file))
+            (unwind-protect
+                (with-temp-buffer
+                  (let* ((attributes (liskk--dictionary-file-stamp file))
+                         (coding (if attributes (liskk--read-dictionary-file file)
+                                   'utf-8-unix)))
+                    (set-buffer-modified-p nil)
+                    (liskk--update-dict-entry key okuri word)
+                    (when (buffer-modified-p)
+                      (liskk--write-personal-dictionary file coding attributes))
+                    (buffer-string)))
+              (unless locked
+                (let ((buffer-file-name file)
+                      (buffer-file-truename file))
+                  (unlock-buffer))))))
+    (dolist (buffer liskk--dict-buffers)
+      (when (buffer-live-p buffer)
+        (with-current-buffer buffer
+          (when (equal file liskk--dictionary-path)
+            (let ((inhibit-read-only t))
+              (erase-buffer)
+              (insert snapshot)
+              (set-buffer-modified-p nil))))))))
 
 (defun liskk--dict-candidates (key okuri)
   "Return SKK candidates for KEY, preferring those for OKURI."

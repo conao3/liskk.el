@@ -162,7 +162,8 @@
                             "かんじ /幹事/寛治/\n"
                             "emacs /エマックス/(concat \"A\\057B\\073C\")/\n"
                             "Emacs /イーマックス/\n"
-                            "ほん /本/\n") 'utf-8)
+                            "ほん /本/\n"
+                            "せんたく /選択/洗濯/\n") 'utf-8)
             liskk-preface-dict-path-list (list preface)
             liskk-personal-dict-path personal
             liskk-shared-dict-path-list (list shared)
@@ -218,6 +219,83 @@
         (liskk-test-type "Zou SPC RET")
         (expect (buffer-string) :to-equal "ぞう")
         (expect (length liskk--dict-buffers) :to-equal 2)))
+
+    (it "registers missing words and finds them after reloading the dictionary"
+      (liskk-test-with-input
+        (delete-file personal)
+        (spy-on 'read-string :and-return-value "新語/別名;注記")
+        (liskk-test-type "Shingo SPC")
+        (expect (buffer-string) :to-equal "新語/別名;注記")
+        (expect (file-exists-p personal) :to-be-truthy)
+        (liskk-prepare-dict)
+        (expect (liskk--dict-candidates "しんご" nil) :to-equal '("新語/別名;注記"))))
+
+    (it "leaves an unmatched reading available when registration is canceled"
+      (liskk-test-with-input
+        (spy-on 'read-string :and-call-fake (lambda (&rest _) (signal 'quit nil)))
+        (liskk-test-type "Shingo SPC")
+        (expect (buffer-string) :to-equal "")
+        (expect liskk--reading :to-equal "しんご")
+        (liskk-test-type "RET")
+        (expect (buffer-string) :to-equal "しんご")
+        (expect (liskk--dict-candidates "しんご" nil) :to-be nil)))
+
+    (it "registers an alternative when candidates already exist"
+      (liskk-test-with-input
+        (spy-on 'read-string :and-return-value "新表記")
+        (liskk-test-type "Sentaku SPC C-c C-r")
+        (expect (buffer-string) :to-equal "新表記")
+        (expect (liskk--dict-candidates "せんたく" nil)
+                :to-equal '("新表記" "選択" "洗濯"))))
+
+    (it "learns a confirmed candidate across dictionary reloads"
+      (liskk-test-with-input
+        (liskk-test-type "Sentaku SPC SPC RET")
+        (expect (buffer-string) :to-equal "洗濯")
+        (expect (liskk--dict-candidates "せんたく" nil)
+                :to-equal '("洗濯" "選択"))
+        (liskk-prepare-dict)
+        (expect (liskk--dict-candidates "せんたく" nil)
+                :to-equal '("洗濯" "選択"))
+        (expect (liskk--dict-candidates "かんじ" nil)
+                :to-equal '("漢字" "感じ" "幹事" "寛治"))))
+
+    (it "preserves entries added to the personal dictionary after it was loaded"
+      (liskk-test-with-input
+        (let ((coding-system-for-write 'euc-jp))
+          (write-region "ついき /追記/\n" nil personal t 'silent))
+        (liskk-test-type "Sentaku SPC SPC RET")
+        (expect (liskk--dict-candidates "ついき" nil) :to-equal '("追記"))
+        (expect (liskk--dict-candidates "せんたく" nil)
+                :to-equal '("洗濯" "選択"))))
+
+    (it "updates okuri-specific learning without adding duplicates"
+      (liskk-test-with-input
+        (liskk-test-type "KaKu SPC RET KaKu RET")
+        (expect (buffer-string) :to-equal "書く書く")
+        (with-temp-buffer
+          (liskk--read-dictionary-file personal)
+          (expect (buffer-string) :to-match "かk /書/\\[く/書/\\]/"))))
+
+    (it "offers numbered candidates through TAB"
+      (liskk-test-with-input
+        (spy-on 'completing-read :and-call-fake
+                (lambda (_prompt table &rest _)
+                  (expect (all-completions "" table) :to-equal '("1" "2"))
+                  (let ((annotate (completion-metadata-get
+                                   (completion-metadata "" table nil)
+                                   'annotation-function)))
+                    (expect (funcall annotate "2") :to-equal "  洗濯"))
+                  "2"))
+        (liskk-test-type "Sentaku SPC TAB")
+        (expect (buffer-string) :to-equal "洗濯")))
+
+    (it "returns to the current candidate when the numbered list is canceled"
+      (liskk-test-with-input
+        (spy-on 'completing-read :and-call-fake (lambda (&rest _) (signal 'quit nil)))
+        (liskk-test-type "Sentaku SPC SPC TAB")
+        (expect (buffer-string) :to-equal "")
+        (expect (liskk--candidate) :to-equal "洗濯")))
 
     (it "replaces stale dictionary buffers on reload"
       (liskk-test-with-input
