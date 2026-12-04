@@ -65,7 +65,7 @@
 ;;
 
 (defun liskk-rule-roman-make (tree &optional basestr)
-  "Make roman rule from TREE.
+  "Make Roman rules from TREE with optional prefix BASESTR.
 
 TREEを`liskk-rule-roman-kana-base-alist'が要求するS式に変換する。
 TREEは次の形式である:
@@ -82,19 +82,20 @@ TREEは次の形式である:
           (push `(,(concat str (nth elm vowel)) nil ,(nth elm current)) lst)))
       (append (nreverse lst)
               (when next
-                (mapcan
-                 (lambda (elm)
-                   (liskk-rule-roman-make elm str))
-                 next))))))
+                (apply #'append
+                       (mapcar (lambda (elm)
+                                 (liskk-rule-roman-make elm str))
+                               next)))))))
 
 (defun liskk-rule-roman-repeat-make (lst)
-  "Make roman repeat rule."
+  "Make consonant doubling rules for the keys in LST."
   (mapcar
    (lambda (elm)
      `(,(concat elm elm) ,elm "っ"))
    lst))
 
 (defun liskk-rule-same-char-make (lst)
+  "Make rules that insert the keys in LST verbatim."
   (mapcar
    (lambda (elm)
      `(,elm nil ,elm))
@@ -127,7 +128,7 @@ TREEは次の形式である:
          ("n"   ("な"   "に"   "ぬ"   "ね"   "の")
           ("y"  ("にゃ" "にぃ" "にゅ" "にぇ" "にょ")))
          ("h"   ("は"   "ひ"   "ふ"   "へ"   "ほ")
-          ("y"  ("ひゃ" "ひぃ" "ひゅ" "ひゅ" "ひょ")))
+          ("y"  ("ひゃ" "ひぃ" "ひゅ" "ひぇ" "ひょ")))
          ("f"   ("ふぁ" "ふぃ" "ふ"   "ふぇ" "ふぉ")
           ("y"  ("ふゃ" "ふぃ" "ふゅ" "ふぇ" "ふょ")))
          ("b"   ("ば"   "び"   "ぶ"   "べ"   "ぼ")

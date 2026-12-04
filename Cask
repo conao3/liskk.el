@@ -6,5 +6,5 @@
 (package-file "liskk.el")
 
 (development
- ;; (depends-on "elsa")
- (depends-on "buttercup"))
+ (depends-on "buttercup")
+ (depends-on "package-lint"))

@@ -22,13 +22,15 @@ PACKAGE_NAME := liskk
 REPO_NAME    := liskk.el
 
 EMACS        ?= emacs
-ELS          := $(shell cask files)
+export EMACS
+ELS          := liskk-polyfill.el liskk-rule.el liskk.el
 
 GIT_HOOKS    := pre-commit
+BATCH_EMACS  = cask exec $(EMACS) -Q --batch -L .
 
 ##################################################
 
-.PHONY: all
+.PHONY: all build lint test clean
 
 all: git-hook help
 
@@ -42,6 +44,8 @@ help:
 	$(info Commands)
 	$(info ========)
 	$(info   - make          # Install git-hook to your local .git folder)
+	$(info   - make build    # Byte-compile $(PACKAGE_NAME))
+	$(info   - make lint     # Check packaging and docstrings)
 	$(info   - make test     # Test $(PACKAGE_NAME))
 	$(info )
 	$(info Cleaning)
@@ -54,17 +58,33 @@ help:
 
 ##############################
 
-%.elc: %.el .cask
-	cask exec $(EMACS) -Q --batch -f batch-byte-compile $<
+build: .cask
+	$(BATCH_EMACS) --eval '(setq byte-compile-error-on-warn t)' -f batch-byte-compile $(ELS)
 
 .cask: Cask
 	cask install
 	touch $@
 
-##############################
+CHECKDOC = (progn \
+  (dolist (file command-line-args-left) \
+    (with-current-buffer (find-file-noselect file) \
+      (let ((checkdoc-pending-errors nil) (checkdoc--batch-flag t)) \
+        (checkdoc-current-buffer t) \
+        (when checkdoc-pending-errors \
+          (with-current-buffer checkdoc-diagnostic-buffer (princ (buffer-string))) \
+          (kill-emacs 1))))) \
+  (setq command-line-args-left nil))
 
-test: $(ELS:%.el=%.elc)
-	cask exec buttercup -L .
+lint: .cask
+	$(BATCH_EMACS) -l package-lint \
+	  --eval '(setq package-user-dir (format ".cask/%d.%d/elpa" emacs-major-version emacs-minor-version) package-lint-main-file (expand-file-name "liskk.el"))' \
+	  -f package-lint-batch-and-exit $(ELS)
+	$(BATCH_EMACS) -l checkdoc \
+	  --eval '$(CHECKDOC)' \
+	  $(ELS) tests/liskk-test.el
+
+test: build
+	$(BATCH_EMACS) -l tests/liskk-test.el -f buttercup-run
 
 clean:
 	rm -rf $(ELS:%.el=%.elc) .cask

@@ -10,15 +10,16 @@
 
 #+html: <h1>liskk.el</h1>
 
-A lightweight hiragana input method for Emacs, inspired by [[https://github.com/skk-dev/ddskk][DDSKK]].
+A lightweight Japanese input method for Emacs, inspired by [[https://github.com/skk-dev/ddskk][DDSKK]].
 
 * Overview
 
-=liskk= turns roman letters into hiragana as you type in Emacs. The name comes from "risk" -- this project is experimental but offers a fresh take on Japanese input in Emacs.
+=liskk= turns Roman letters into kana and looks up kanji candidates in SKK dictionaries. The name comes from "risk" -- this project is experimental but offers a fresh take on Japanese input in Emacs.
 
 ** Features
 
-- Roman-to-hiragana input with customizable rules
+- Roman-to-kana input with customizable rules
+- Dictionary conversion with candidate selection and okurigana
 - Pending roman letters shown at point until they form a kana
 - Japanese brackets and symbols, such as =[= for =「= and =z.= for =…=
 
@@ -59,7 +60,23 @@ M-x liskk-mode
 
 Hiragana input with the pending roman letters =ky= (sample text, =modus-operandi= theme).
 
-The mode line shows =liskk= while the mode is on. The keys =q=, =Q=, =l=, =L=, =X=, =/= and =@= are reserved and insert nothing on their own. Space and the capital letters without a rule, such as =A=, are inserted as they are. Run =M-x liskk-mode= again to turn the mode off.
+| Keys | Action |
+|-
+| =Kanji SPC= | Start a reading with an uppercase letter and look up =かんじ=. |
+| =KaKu= | Mark =く= as okurigana and look up =かk= automatically. |
+| =SPC= / =x= | Cycle to the next or previous candidate. |
+| =RET= / =C-g= | Commit the candidate or cancel the composition. |
+| =DEL= | Edit the reading, or return from candidate selection to the reading. |
+| =q= | Toggle hiragana and katakana. |
+| =l= / =L= | Switch to ASCII or full-width Latin input. |
+| =C-j= | Return to hiragana. |
+| =/emacs SPC= | Look up the abbreviation =emacs=. |
+
+Use =Q= to start a reading without capitalizing the first letter.
+Run =M-x liskk-toggle-halfwidth-kana= for half-width katakana.
+The mode line shows the current input style, for example =liskk[かな]=.
+When a reading has no match, =RET= commits the unconverted reading.
+Run =M-x liskk-mode= again to turn the mode off.
 
 * Configuration
 
@@ -81,7 +98,7 @@ The rules are read when you enable =liskk-mode= for the first time in an Emacs s
 
 ** Dictionary Settings
 
-The first time you enable =liskk-mode= in an Emacs session, it loads the dictionary files below into hidden buffers. A shared dictionary with a well-known name, such as =SKK-JISYO.L=, is downloaded from the =liskk-dict.el= repository when the file is missing. Hiragana input works without any dictionary.
+The first time you enable =liskk-mode= in an Emacs session, it loads the dictionary files below into hidden buffers. A shared dictionary with a well-known name, such as =SKK-JISYO.L=, is downloaded from the =liskk-dict.el= repository when the file is missing. Hiragana input works without any dictionary. Liskk searches UTF-8 and EUC-JP dictionaries in preface, personal, and shared order. Run =M-x liskk-prepare-dict= after changing the paths. Personal dictionaries are read only.
 
 #+begin_src emacs-lisp
 ;; Personal dictionary

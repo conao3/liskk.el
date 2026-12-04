@@ -1,10 +1,10 @@
-;;; liskk.el --- Yet another ddskk (Daredevil Simple Kana to Kanji conversion)      -*- lexical-binding: t; -*-
+;;; liskk.el --- SKK Japanese input  -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 2019  Naoya Yamashita
 
 ;; Author: Naoya Yamashita <conao3@gmail.com>
 ;; Maintainer: Naoya Yamashita <conao3@gmail.com>
-;; Keywords: lisp settings
+;; Keywords: i18n
 ;; Version: 0.1.0
 ;; URL: https://github.com/conao3/liskk.el
 ;; Package-Requires: ((emacs "25.1") (ov "1.0.6"))
@@ -25,12 +25,17 @@
 
 ;;; Commentary:
 
-;; liskk is yat another ddskk
+;; Enable liskk-mode to type Japanese.  Start a reading with an uppercase
+;; letter, press SPC to look it up in an SKK dictionary, and press RET
+;; to commit the selected candidate.
 
 ;;; Code:
 
+(require 'cl-lib)
+(require 'japan-util)
 (require 'liskk-polyfill)
 (require 'liskk-rule)
+(require 'url-handlers)
 
 (defgroup liskk nil
   "Yet another ddskk (Daredevil Simple Kana to Kanji conversion)."
@@ -55,18 +60,18 @@
   :group 'liskk)
 
 (defcustom liskk-kana-mode-lighter '("[かな]" "[カナ]" "[半カナ]")
-  "The lighter for internal `liskk-kana-mode' for `liskk-mode'."
-  :type 'string
+  "Mode line indicators for hiragana, katakana, and half-width kana."
+  :type '(list string string string)
   :group 'liskk)
 
 (defcustom liskk-ascii-mode-lighter '("[半英]" "[全英]")
-  "The lighter for internal `liskk-ascii-mode' for `liskk-mode'."
-  :type 'string
+  "Mode line indicators for ASCII and full-width Latin characters."
+  :type '(list string string)
   :group 'liskk)
 
 (defcustom liskk-abbrev-mode-lighter '("[aあ]")
-  "The lighter for internal `liskk-abbrev-mode' for `liskk-mode'."
-  :type 'string
+  "Mode line indicator for abbreviation input."
+  :type '(list string)
   :group 'liskk)
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
@@ -101,7 +106,7 @@
 
 (defcustom liskk-dict-download-url
   "https://raw.githubusercontent.com/conao3/liskk-dict.el/master/utf-8/%s"
-  "The url to download dictionary."
+  "URL format for downloading a dictionary by name."
   :type 'string
   :group 'liskk)
 
@@ -109,7 +114,6 @@
   (list (locate-user-emacs-file "liskk/preface.L"))
   "Dictionary list to search before searching the personal dictionary.
 個人辞書の検索の前に検索する辞書。
-見出し語は、ソートされていなければならない。
 Non-nilであれば、指定された辞書を検索のためバッファに読み込み、検索を行う。
 
 `liskk-well-known-dictionary-name'に含まれるファイル名を指定した場合、
@@ -119,17 +123,14 @@ Non-nilであれば、指定された辞書を検索のためバッファに読�
 
 (defcustom liskk-personal-dict-path
   (locate-user-emacs-file "liskk/personal.L")
-  "Personal dictionary file path and save path.
-個人辞書のパス。また、このパスに個人辞書を保存する。
-見出し語は、ソートされていなければならない。 nilの場合、個人辞書の保存を行わない。"
-  :type 'file
+  "Path to the personal dictionary, or nil to skip it."
+  :type '(choice file (const nil))
   :group 'liskk)
 
 (defcustom liskk-shared-dict-path-list
   (list (locate-user-emacs-file "liskk/SKK-JISYO.L"))
   "Dictionary list to search after searching the personal dictionary.
 個人辞書の検索の後に検索する辞書。
-見出し語は、ソートされていなければならない。
 Non-nilであれば、指定された辞書を検索のためバッファに読み込み、検索を行う。
 
 `liskk-well-known-dictionary-name'に含まれるファイル名を指定した場合、
@@ -154,21 +155,21 @@ alistは次の形式である:
   <input>     := [string]; ルール実行のために必要な入力
   <next>      := [string]; ルール実行後に遷移する状態
   <output>    := [string]; ルール実行後に挿入される文字(列)(ひらがなで指定する)
-                   | [symbol]; ルール実行後に何も挿入しない
+                   | [symbol]; 組み込み操作を実行するか、何も挿入しない
 
 <rule>の例:
-  (\"a\" nil (\"あ ア\"))
-  (\"ki\" nil (\"き キ\"))
-  (\"tt\" t (\"っ ッ\"))
+  (\"a\" nil \"あ\")
+  (\"ki\" nil \"き\")
+  (\"tt\" \"t\" \"っ\")
   (\"q\" nil liskk-toggle-kana)
 
   a  => あ
   ki => き
   tt => っt
-  q  => 何も挿入しない")
+  q  => ひらがなとカタカナを切り替える")
 
 (defcustom liskk-rule-roman-kana-alist nil
-  "Addtional conversionrule roman to kana.
+  "Additional rules for Roman-to-kana conversion.
 
 *状態遷移規則のリストで、ユーザの追加設定用の変数。
 
@@ -197,29 +198,16 @@ LISKK は起動時にこの 2 変数を編集して `liskk-rule-tree' を作成�
 定を反映させるには次の式を評価する必要がある。
 
     (liskk-compile-rule-tree-make \\='roman)"
-  :type '(repeat
-          (cons (symbol :tag "入力方法")
-                (list :tag "ルール"
-                      (radio :tag "1 入力"
-                             (string :tag "文字列")
-                             (symbol :tag "変数名"))
-                      (radio :tag "2 次の状態"
-                             (string :tag "文字列")
-                             (const :tag "nil (空の状態)" nil))
-                      (radio :tag "3 出力"
-                             (string :tag "文字列")
-                             (function :tag "関数を実行する")))))
+  :type '(alist :key-type symbol
+                :value-type (repeat (list string
+                                          (choice string (const nil))
+                                          (choice string symbol))))
   :group 'liskk)
 
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;;
-;;  Implemention
-;;
-
-;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-;;
-;;  Declare symbols
+;;  Input state
 ;;
 
 (defvar liskk-mode)
@@ -227,219 +215,287 @@ LISKK は起動時にこの 2 変数を編集して `liskk-rule-tree' を作成�
 (defvar liskk-kana-mode)
 (defvar liskk-ascii-mode)
 (defvar liskk-abbrev-mode)
-(defvar liskk-internal-modes '(kana ascii abbrev debug))
+(defvar liskk-rule-tree nil)
 (defvar-local liskk-internal-type 0)
 (defvar-local liskk-current-rule-node nil)
-(defvar-local liskk-ov-roman-fragment nil)
-
-;; below variables are reused all `liskk-mode' process
-(defvar liskk-rule-tree nil)
+(defvar-local liskk--roman "")
+(defvar-local liskk--preview nil)
+(defvar-local liskk--reading nil)
+(defvar-local liskk--okuri-start nil)
+(defvar-local liskk--okuri-key nil)
+(defvar-local liskk--candidates nil)
+(defvar-local liskk--candidate-index 0)
 
 (defvar liskk-mode-map (make-sparse-keymap)
-  "Keymap for `liskk-mode'.")
+  "Keymap for the main Liskk mode.")
 
-(defvar liskk-kana-mode-map
-  (let ((keymap (make-sparse-keymap)))
+(defun liskk--while-composing (command)
+  "Return COMMAND only while there is pending input."
+  (when (or liskk--reading liskk-current-rule-node)
+    command))
+
+(defun liskk--input-map (composition)
+  "Create an input keymap, with COMPOSITION controls when enabled."
+  (let ((map (make-sparse-keymap)))
     (dotimes (i 95)
-      (define-key keymap (char-to-string (+ 32 i)) #'liskk-self-insert))
-    keymap)
-  "Keymap for `liskk-kana-mode'.")
+      (define-key map (char-to-string (+ i 32)) #'liskk-self-insert))
+    (define-key map (kbd "C-j") #'liskk-hiragana-mode)
+    (when composition
+      (dolist (binding '(("RET" . liskk-return)
+                         ("<return>" . liskk-return)
+                         ("DEL" . liskk-backward-delete)
+                         ("<backspace>" . liskk-backward-delete)
+                         ("C-g" . liskk-cancel)))
+        (define-key map (kbd (car binding))
+          (list 'menu-item "" (cdr binding) :filter #'liskk--while-composing))))
+    map))
 
-(defvar liskk-ascii-mode-map
-  (let ((keymap (make-sparse-keymap)))
-    (dotimes (i 95)
-      (define-key keymap (char-to-string (+ 32 i)) #'liskk-self-insert))
-    keymap)
-  "Keymap for `liskk-ascii-mode'.")
+(defvar liskk-kana-mode-map (liskk--input-map t)
+  "Keymap for kana input.")
 
-(defvar liskk-abbrev-mode-map
-  (let ((keymap (make-sparse-keymap)))
-    (dotimes (i 95)
-      (define-key keymap (char-to-string (+ 32 i)) #'liskk-self-insert))
-    keymap)
-  "Keymap for `liskk-abbrev-mode'.")
+(defvar liskk-ascii-mode-map (liskk--input-map nil)
+  "Keymap for Latin input.")
 
-(defvar liskk-debug-mode-map
-  (let ((keymap (make-sparse-keymap)))
-    (dotimes (i 95)
-      (define-key keymap (char-to-string (+ 32 i)) #'liskk-self-insert))
-    keymap)
-  "Keymap for `liskk-debug-mode'.")
+(defvar liskk-abbrev-mode-map (liskk--input-map t)
+  "Keymap for abbreviation input.")
 
-
-;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-;;
-;;  liskk main routine
-;;
+(defun liskk--lighter ()
+  "Return the current input mode indicator."
+  (concat liskk-mode-base-lighter
+          (cond (liskk-kana-mode
+                 (nth liskk-internal-type liskk-kana-mode-lighter))
+                (liskk-ascii-mode
+                 (nth liskk-internal-type liskk-ascii-mode-lighter))
+                (liskk-abbrev-mode (car liskk-abbrev-mode-lighter)))))
 
-(defun liskk-self-insert (arg)
-  "LISKK version of `self-insert-command'."
-  (interactive "p")
-  (let ((key last-command-event))
-    (when (< 0 arg)
-      (dotimes (i arg)
-        (when liskk-debug-mode
-          (with-current-buffer (get-buffer-create liskk-debug-buffer-name)
-            (goto-char (point-max))
-            (insert (format "self-insert(%d): %c\n" i key))))
-        (cond
-         (liskk-kana-mode
-          (liskk-kana-input key))
-         (liskk-ascii-mode)
-         (liskk-abbrev-mode))))))
+(defun liskk--clear-roman ()
+  "Clear the pending Roman input."
+  (setq liskk-current-rule-node nil
+        liskk--roman ""))
 
-;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-;;
-;;  liskk kana mode
-;;
+(defun liskk--clear-input ()
+  "Remove the temporary composition and reset input state."
+  (when liskk--preview
+    (delete-overlay liskk--preview)
+    (setq liskk--preview nil))
+  (liskk--clear-roman)
+  (setq liskk--reading nil
+        liskk--okuri-start nil
+        liskk--okuri-key nil
+        liskk--candidates nil
+        liskk--candidate-index 0))
+
+(defun liskk--okuri ()
+  "Return the kana suffix of the current reading."
+  (when liskk--okuri-start
+    (substring liskk--reading liskk--okuri-start)))
+
+(defun liskk--candidate ()
+  "Return the selected candidate with its kana suffix."
+  (concat (nth liskk--candidate-index liskk--candidates) (liskk--okuri)))
+
+(defun liskk--show-input ()
+  "Display the reading, selected candidate, or pending Roman input."
+  (let ((preview
+         (cond
+          (liskk--candidates
+           (format "▼%s [%d/%d]" (liskk--candidate)
+                   (1+ liskk--candidate-index) (length liskk--candidates)))
+          (liskk--reading
+           (concat "▽"
+                   (if liskk--okuri-start
+                       (concat (substring liskk--reading 0 liskk--okuri-start)
+                               "*" (liskk--okuri))
+                     liskk--reading)
+                   liskk--roman))
+          (t liskk--roman))))
+    (if (equal preview "")
+        (when liskk--preview
+          (delete-overlay liskk--preview)
+          (setq liskk--preview nil))
+      (unless liskk--preview
+        (setq liskk--preview (make-overlay (point) (point))))
+      (move-overlay liskk--preview (point) (point))
+      (overlay-put liskk--preview 'after-string
+                   (propertize preview 'face 'font-lock-warning-face)))))
+
+(defun liskk--finish-input ()
+  "Clear composition and return from abbreviation input if active."
+  (liskk--clear-input)
+  (when liskk-abbrev-mode
+    (liskk-kana-mode 1)))
+
+(defun liskk--pre-command ()
+  "Clear pending input before leaving the composition."
+  (unless (memq this-command '(liskk-self-insert liskk-return
+                                liskk-backward-delete liskk-cancel))
+    (liskk--finish-input)))
+
+(defun liskk--emit-kana (text)
+  "Append TEXT to the reading or insert it in the current kana style."
+  (if liskk--reading
+      (setq liskk--reading (concat liskk--reading text))
+    (insert (if (= liskk-internal-type 0)
+                text
+              (japanese-katakana text (= liskk-internal-type 2))))))
 
 (defun liskk-kana-insert (node)
-  "Insert kana."
-  (when liskk-debug-mode
-    (with-current-buffer (get-buffer-create liskk-debug-buffer-name)
-      (goto-char (point-max))
-      (insert (format "kana-insert: %s\n"
-                      (truncate-string-to-width (prin1-to-string node) 60)))))
-  (when (stringp (nth 3 node))
-    (insert (nth 3 node)))
-  (when (nth 2 node)
-    (dolist (key (split-string (nth 2 node) "" 'omit))
-      (liskk-kana-input (string-to-char key)))))
+  "Apply the output and continuation of Roman rule NODE."
+  (let ((next (nth 2 node))
+        (output (nth 3 node)))
+    (cond
+     ((stringp output) (liskk--emit-kana output))
+     ((not liskk--reading)
+      (pcase output
+        ('liskk-toggle-kana (liskk-toggle-kana))
+        ('liskk-latin-mode (liskk-latin-mode))
+        ('liskk-jisx0208-latin-mode (liskk-jisx0208-latin-mode))
+        ('liskk-set-henkan-point-subr (setq liskk--reading ""))
+        ('liskk-abbrev-mode (liskk-abbrev-mode 1)))))
+    (when next
+      (mapc #'liskk-kana-input next))))
 
 (defun liskk-kana-input (key)
-  "Input key and convert kana.
+  "Process Roman input KEY using the current rule tree."
+  (let* ((state (or liskk-current-rule-node liskk-rule-tree))
+         (next (assoc key (nth 4 state))))
+    (cond
+     ((and next (nth 4 next))
+      (setq liskk-current-rule-node next
+            liskk--roman (concat liskk--roman (string key))))
+     (next
+      (liskk--clear-roman)
+      (liskk-kana-insert next))
+     (liskk-current-rule-node
+      (liskk--clear-roman)
+      (liskk-kana-insert state)
+      (liskk-kana-input key))
+     (t (liskk--emit-kana (string key))))))
 
-かな文字の入力を行うルーチン。
+(defun liskk--flush-roman ()
+  "Commit pending Roman input using its rule or literal spelling."
+  (let ((out (nth 3 liskk-current-rule-node))
+        (roman liskk--roman))
+    (liskk--clear-roman)
+    (unless (equal roman "")
+      (liskk--emit-kana (if (stringp out) out roman)))))
 
-Message-Id: <19980610190611B.sakurada@kuis.kyoto-u.ac.jp>
-From: Hideki Sakurada <sakurada@kuis.kyoto-u.ac.jp>
-Date: Wed, 10 Jun 1998 19:06:11 +0900 (JST)
+(defun liskk--convert ()
+  "Look up the current reading and enter candidate selection."
+  (unless liskk-abbrev-mode
+    (liskk--flush-roman))
+  (let* ((okuri (liskk--okuri))
+         (key (if liskk--okuri-start
+                  (concat (substring liskk--reading 0 liskk--okuri-start)
+                          (string liskk--okuri-key))
+                liskk--reading)))
+    (unless (equal key "")
+      (setq liskk--candidates (liskk--dict-candidates key okuri)
+            liskk--candidate-index 0)
+      (unless liskk--candidates
+        (message "Liskk: no candidate for %s%s" key (or okuri ""))))))
 
-新しい skk-kana-input は, 簡単に説明すると,あらかじめルールを木の形
-に表現しておいて, 入力を見て木を辿り, それ以上辿れなくなったらその節
-に登録されている仮名を入力する. というしくみです.
+(defun liskk--commit ()
+  "Insert the selected candidate or unconverted reading."
+  (unless (or liskk--candidates liskk-abbrev-mode)
+    (liskk--flush-roman))
+  (insert (if liskk--candidates (liskk--candidate) liskk--reading))
+  (liskk--finish-input))
 
-例えば, n a t のみからなる以下のルール
+(defun liskk--kana-key (key)
+  "Process KEY, including conversion points and okurigana."
+  (let ((lower (downcase key)))
+    (if (and (<= ?A key ?Z)
+             (not (assoc key (nth 4 (or liskk-current-rule-node liskk-rule-tree))))
+             (assoc lower (nth 4 liskk-rule-tree)))
+        (progn
+          (liskk--flush-roman)
+          (cond
+           ((null liskk--reading) (setq liskk--reading ""))
+           ((and (not liskk--okuri-start) (> (length liskk--reading) 0))
+            (setq liskk--okuri-start (length liskk--reading)
+                  liskk--okuri-key lower)))
+          (liskk-kana-input lower))
+      (liskk-kana-input key))
+    (when (and liskk--okuri-start
+               (not liskk-current-rule-node)
+               (> (length liskk--reading) liskk--okuri-start))
+      (liskk--convert))))
 
-    a  → あ
-    n  → ん
-    nn → ん
-    na → な
-    ta → た
-    tt → っ (次状態 t)
+(defun liskk--input-key (key)
+  "Handle a printable KEY in the current input state."
+  (cond
+   ((and liskk--candidates (memq key '(32 ?x)))
+    (setq liskk--candidate-index
+          (mod (+ liskk--candidate-index (if (eq key ?x) -1 1))
+               (length liskk--candidates))))
+   (liskk--candidates
+    (liskk--commit)
+    (liskk--input-key key))
+   ((and liskk--reading (= key 32)
+         (not (assoc key (nth 4 liskk-current-rule-node))))
+    (liskk--convert))
+   (liskk-abbrev-mode
+    (setq liskk--reading (concat liskk--reading (string key))))
+   (liskk-ascii-mode
+    (if (= liskk-internal-type 0)
+        (self-insert-command 1)
+      (insert (if (= key 32) #x3000 (+ key #xfee0)))))
+   (t (liskk--kana-key key))))
 
-をルール木に変換すると,
+(defun liskk-self-insert (arg)
+  "Process the current key ARG times using Liskk."
+  (interactive "p")
+  (dotimes (_ arg)
+    (when liskk-debug-mode
+      (let ((key last-command-event))
+        (with-current-buffer (get-buffer-create liskk-debug-buffer-name)
+          (goto-char (point-max))
+          (insert (format "self-insert: %c\n" key)))))
+    (liskk--input-key last-command-event))
+  (liskk--show-input))
 
-                ／/＼
-              ／ /   ＼
-          a ／  / t    ＼ n
-          ／   /         ＼
-         あ   ・           ん
-            ／|           / ＼
-        a ／  | t      a /    ＼ n
-        ／    |         /       ＼
-      た     っ        な        ん
-         (次状態 \"t\")
+(defun liskk-return ()
+  "Commit current input, or insert a newline."
+  (interactive)
+  (if liskk--reading
+      (liskk--commit)
+    (liskk--flush-roman)
+    (liskk--show-input)
+    (call-interactively #'newline)))
 
-という形になります.
+(defun liskk-cancel ()
+  "Discard pending input, or run keyboard quit."
+  (interactive)
+  (if (or liskk--reading liskk-current-rule-node)
+      (liskk--finish-input)
+    (keyboard-quit)))
 
-内部形式では次のように表現されます。簡便のために引用符を省略します
+(defun liskk-backward-delete (arg)
+  "Delete ARG characters, editing the composition when active."
+  (interactive "p")
+  (setq arg (max 0 arg))
+  (cond
+   (liskk--candidates
+    (setq liskk--candidates nil
+          liskk--candidate-index 0))
+   (liskk-current-rule-node
+    (let ((prefix (substring liskk--roman 0 (max 0 (- (length liskk--roman) arg)))))
+      (liskk--clear-roman)
+      (mapc #'liskk-kana-input prefix)))
+   (liskk--reading
+    (setq liskk--reading (substring liskk--reading
+                                   0 (max 0 (- (length liskk--reading) arg))))
+    (when (and liskk--okuri-start
+               (<= (length liskk--reading) liskk--okuri-start))
+      (setq liskk--okuri-start nil
+            liskk--okuri-key nil))
+    (when (equal liskk--reading "")
+      (liskk--finish-input)))
+   (t (backward-delete-char-untabify arg)))
+  (liskk--show-input))
 
-  (let ((liskk-rule-tree '(nil nil nil nil nil)))
-        (mapc
-         (lambda (elm)
-           (liskk-compile-rule-tree-add liskk-rule-tree (car elm) elm))
-         (reverse '((a nil あ)
-                    (n nil ん)
-                    (nn nil ん)
-                    (na nil な)
-                    (ta nil た)
-                    (tt t っ))))
-        liskk-rule-tree)
-;; => (nil nil nil nil
-;;         ((97 a nil あ nil)
-;;          (110 n nil ん
-;;               ((110 nn nil ん nil)
-;;                (97 na nil な nil)))
-;;          (116 t nil nil
-;;               ((97 ta nil た nil)
-;;                (116 tt t っ nil)))))
 
-初期状態(木の根)で `a' を入力すると, 木の根から「あ」に移動します.
-次にどのような入力が来ても,それより下に辿れないので, 「あ」を出力し
-て根に戻ります. ルールに次状態が設定されている場合は, 設定されている
-文字列をキューに戻してから根に戻ります.
-
-初期状態で `n' を入力すると, 「ん」に移動します. 次に `a' または `n'
-が入力されればそれより下に辿れるので次の入力を見るまでまだ出力しませ
-ん. 次に `t' が入力された場合は, `t' では下に辿れないので,「ん」を出
-力して `t' をキューに戻します."
-  (when liskk-debug-mode
-    (with-current-buffer (get-buffer-create liskk-debug-buffer-name)
-      (goto-char (point-max))
-      (insert (format "kana-input: %c\n" key))
-      (insert (format "current-state: %s\n"
-                      (truncate-string-to-width
-                       (prin1-to-string liskk-current-rule-node) 60)))))
-
-  ;; 状態がない場合
-  ;;   - 現在の状態を根として処理を始める
-  ;;   - ローマ字断片オーバーレイを移動させる
-  (unless liskk-current-rule-node
-    (setq-local liskk-current-rule-node liskk-rule-tree)
-    (if liskk-ov-roman-fragment
-        (liskk-ov-move-here liskk-ov-roman-fragment (point))
-      (setq-local liskk-ov-roman-fragment (liskk-ov-here (point)))))
-
-  ;; 現在の葉から次の状態に遷移しようとする
-  (if (assoc key (nth 4 liskk-current-rule-node))
-      (progn
-        ;; 次の状態に遷移できた
-        ;;   - 状態を更新する
-        ;;   - ローマ字断片オーバーレイの表示を更新する
-        ;;   - 次状態遷移可能性を検証する
-        (setq-local liskk-current-rule-node (assoc key (nth 4 liskk-current-rule-node)))
-        (liskk-ov-aset (it liskk-ov-roman-fragment) 'after-string
-          (propertize
-           (format "%s%c" (substring-no-properties (or it "")) key)
-           'face 'font-lock-warning-face))
-
-        (unless (nth 4 liskk-current-rule-node)
-          ;; 遷移できたが、次の状態がない
-          ;;   - 根に戻る
-          ;;   - ローマ字断片オーバーレイを消す
-          ;;   - 最終の状態で`liskk-kana-insert'を実行する
-          ;;     - 現在の葉の文字列を挿入する
-          ;;     - 葉に次状態の指定があれば、それを処理器に投入する
-          (let ((node liskk-current-rule-node))
-            (setq-local liskk-current-rule-node nil)
-            (liskk-ov-discard liskk-ov-roman-fragment 'after-string)
-            (liskk-kana-insert node))))
-
-    (let ((node liskk-current-rule-node))
-      ;; 次の状態に遷移できない
-      ;;   - 根に戻る
-      ;;   - ローマ字断片オーバーレイを消す
-      ;;   - 最終の状態で`liskk-kana-insert'を実行する
-      ;;     - 現在の葉の文字列を挿入する
-      ;;     - 葉に次状態の指定があれば、それを処理器に投入する
-      ;;   - 入力されたキーを、遷移の可能性がある場合、次のローマ字列として処理器に投入し、
-      ;;     可能性がない場合、そのまま挿入する
-      (setq-local liskk-current-rule-node nil)
-      (liskk-ov-discard liskk-ov-roman-fragment 'after-string)
-      (liskk-kana-insert node)
-      (if (assoc key (nth 4 liskk-rule-tree))
-          (liskk-kana-input key)
-        (insert key))))
-
-  (when liskk-debug-mode
-    (with-current-buffer (get-buffer-create liskk-debug-buffer-name)
-      (goto-char (point-max))
-      (insert (format "moved-state: %s\n\n"
-                      (truncate-string-to-width
-                       (prin1-to-string liskk-current-rule-node) 60))))))
-
-
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;;
 ;;  Roman-kana rule
@@ -471,8 +527,8 @@ Date: Wed, 10 Jun 1998 19:06:11 +0900 (JST)
         (liskk-compile-rule-tree-add (assoc nkey (nth 4 current-node)) nkeyrest node)))))
 
 (defun liskk-compile-rule-tree-make (method)
-  "Compile RULE-LISTS to `liskk-rule-tree'.
-RULE-LISTSを木の形にコンパイルする。
+  "Compile the rules for METHOD into `liskk-rule-tree'.
+METHODの規則を木の形にコンパイルする。
 
 Treeは次の形式である:
   <tree> := nil | (<key> <str> <next> <out> (<tree>*))
@@ -487,8 +543,8 @@ Treeは次の形式である:
   (mapc
    (lambda (elm)
      (liskk-compile-rule-tree-add liskk-rule-tree (car elm) elm))
-   (mapcan 'reverse (list (liskk-alist-get method liskk-rule-roman-kana-base-alist)
-                          (liskk-alist-get method liskk-rule-roman-kana-alist))))
+   (append (reverse (liskk-alist-get method liskk-rule-roman-kana-base-alist))
+           (reverse (liskk-alist-get method liskk-rule-roman-kana-alist))))
   liskk-rule-tree)
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
@@ -496,95 +552,187 @@ Treeは次の形式である:
 ;;  Dictionary
 ;;
 
+(defvar liskk--dict-buffers nil
+  "Dictionary buffers in lookup order.")
+
 (defun liskk-prepare-dict ()
-  "Prepare dictionary."
-  (dolist (elm '(liskk-preface-dict-path-list liskk-shared-dict-path-list))
-    (mapc
-     (lambda (el)
-       (let ((filename (file-name-nondirectory el)))
-         (when (and (not (file-readable-p el))
-                    (member filename liskk-well-known-dictionary-name))
-           (or (file-directory-p (file-name-directory el))
-               (mkdir (file-name-directory el) 'parent))
-           (with-temp-file el
-             (url-insert-file-contents (format liskk-dict-download-url filename))))))
-     (symbol-value elm)))
+  "Load configured SKK dictionaries in lookup order.
+Download missing dictionaries with well-known names."
+  (interactive)
+  (let ((shared (append liskk-preface-dict-path-list liskk-shared-dict-path-list)))
+    (dolist (path shared)
+      (let* ((file (expand-file-name path))
+             (name (file-name-nondirectory file)))
+        (when (and (not (file-exists-p file))
+                   (member name liskk-well-known-dictionary-name))
+          (condition-case err
+              (with-temp-buffer
+                (url-insert-file-contents (format liskk-dict-download-url name))
+                (make-directory (file-name-directory file) t)
+                (let ((coding-system-for-write 'utf-8))
+                  (write-region (point-min) (point-max) file nil 'silent)))
+            (error (message "Liskk: %s" (error-message-string err))))))))
+  (let ((old-buffers liskk--dict-buffers)
+        (paths (append liskk-preface-dict-path-list
+                       (list liskk-personal-dict-path)
+                       liskk-shared-dict-path-list))
+        buffers)
+    (unwind-protect
+        (progn
+          (dolist (path paths)
+            (when (and path (file-regular-p path) (file-readable-p path))
+              (let ((buffer (generate-new-buffer
+                             (format liskk-dict-buffer-name (1+ (length buffers))))))
+                (push buffer buffers)
+                (with-current-buffer buffer
+                  (let ((coding-system-for-read 'undecided))
+                    (with-coding-priority '(utf-8 japanese-iso-8bit)
+                      (insert-file-contents path)))
+                  (set-buffer-modified-p nil)
+                  (setq buffer-read-only t)))))
+          (setq liskk--dict-buffers (nreverse buffers)
+                buffers old-buffers))
+      (mapc #'kill-buffer buffers))))
 
-  (let ((num 0))
-    (dolist (elm (append liskk-preface-dict-path-list
-                         (list liskk-personal-dict-path) ; not list
-                         liskk-shared-dict-path-list))
-      (setq num (1+ num))
-      (when (file-readable-p elm)
-        (with-current-buffer (get-buffer-create (format liskk-dict-buffer-name num))
-          (erase-buffer)
-          (insert-file-contents elm))))))
+(defun liskk--dict-word (field)
+  "Return the candidate in FIELD, dropping any annotation.
+Interpret SKK concat expressions containing only string literals as data."
+  (let ((word (car (split-string field ";"))))
+    (if (string-prefix-p "(concat " word)
+        (condition-case nil
+            (let* ((read-result (read-from-string word))
+                   (form (car read-result)))
+              (when (and (= (cdr read-result) (length word))
+                         (eq (car-safe form) 'concat)
+                         (cl-list-length form)
+                         (cl-every #'stringp (cdr form)))
+                (apply #'concat (cdr form))))
+          (error nil))
+      word)))
 
-
-;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-;;
-;;  Minor-mode
-;;
+(defun liskk--dict-candidates (key okuri)
+  "Return SKK candidates for KEY, preferring those for OKURI."
+  (let ((pattern (concat "^" (regexp-quote key) "[ \t]+/"))
+        words)
+    (dolist (buffer liskk--dict-buffers)
+      (when (buffer-live-p buffer)
+        (with-current-buffer buffer
+          (save-excursion
+            (goto-char (point-min))
+            (let ((case-fold-search nil) plain matching)
+              (while (re-search-forward pattern nil t)
+                (let ((fields (split-string
+                               (buffer-substring-no-properties (point) (line-end-position))
+                               "/" t))
+                      suffix)
+                  (dolist (field fields)
+                    (cond
+                     ((string-prefix-p "[" field) (setq suffix (substring field 1)))
+                     ((equal field "]") (setq suffix nil))
+                     (t
+                      (let ((word (liskk--dict-word field)))
+                        (when (and word (not (equal word "")))
+                          (cond ((null suffix) (push word plain))
+                                ((equal okuri suffix) (push word matching))))))))))
+              (setq words (nconc words (nreverse matching) (nreverse plain))))))))
+    (delete-dups words)))
 
+(define-minor-mode liskk-debug-mode
+  "Log input keys while Liskk is active."
+  :group 'liskk)
+
+(defun liskk--enter-mode (mode)
+  "Clear input and deactivate other modes before entering MODE."
+  (unless liskk-mode (liskk-mode 1))
+  (liskk--clear-input)
+  (unless (eq mode 'kana) (when liskk-kana-mode (liskk-kana-mode -1)))
+  (unless (eq mode 'ascii) (when liskk-ascii-mode (liskk-ascii-mode -1)))
+  (unless (eq mode 'abbrev) (when liskk-abbrev-mode (liskk-abbrev-mode -1)))
+  (setq liskk-internal-type 0)
+  (force-mode-line-update))
+
+(define-minor-mode liskk-kana-mode
+  "Type kana with Liskk."
+  :keymap liskk-kana-mode-map
+  :group 'liskk
+  (if liskk-kana-mode
+      (liskk--enter-mode 'kana)
+    (liskk--clear-input)))
+
+(define-minor-mode liskk-ascii-mode
+  "Type Latin characters with Liskk."
+  :keymap liskk-ascii-mode-map
+  :group 'liskk
+  (when liskk-ascii-mode (liskk--enter-mode 'ascii)))
+
+(define-minor-mode liskk-abbrev-mode
+  "Look up a Latin abbreviation with Liskk."
+  :keymap liskk-abbrev-mode-map
+  :group 'liskk
+  (if liskk-abbrev-mode
+      (progn
+        (liskk--enter-mode 'abbrev)
+        (setq liskk--reading "")
+        (liskk--show-input))
+    (liskk--clear-input)))
+
+(defun liskk-hiragana-mode ()
+  "Switch to hiragana input."
+  (interactive)
+  (liskk-kana-mode 1))
+
+(defun liskk-toggle-kana ()
+  "Toggle between hiragana and katakana."
+  (interactive)
+  (let ((type (if (and liskk-kana-mode (= liskk-internal-type 0)) 1 0)))
+    (liskk-kana-mode 1)
+    (setq liskk-internal-type type)
+    (force-mode-line-update)))
+
+(defun liskk-toggle-halfwidth-kana ()
+  "Toggle between hiragana and half-width katakana."
+  (interactive)
+  (let ((type (if (and liskk-kana-mode (= liskk-internal-type 2)) 0 2)))
+    (liskk-kana-mode 1)
+    (setq liskk-internal-type type)
+    (force-mode-line-update)))
+
+(defun liskk-latin-mode ()
+  "Switch to ASCII input."
+  (interactive)
+  (liskk-ascii-mode 1))
+
+(defun liskk-jisx0208-latin-mode ()
+  "Switch to full-width Latin input."
+  (interactive)
+  (liskk-ascii-mode 1)
+  (setq liskk-internal-type 1)
+  (force-mode-line-update))
+
+;;;###autoload
 (define-minor-mode liskk-mode
-  "Yet another ddskk (Daredevil Simple Kana to Kanji conversion)."
-  :require 'liskk
-  :lighter liskk-mode-base-lighter
+  "Type Japanese using Roman input and SKK dictionaries."
+  :lighter (:eval (liskk--lighter))
   :group 'liskk
   :keymap liskk-mode-map
-  (unless liskk-initialize-p
-    (liskk-prepare-dict)
-    (liskk-compile-rule-tree-make 'roman)
-    (setq liskk-initialize-p t))
-
-  (if liskk-mode
-      (progn
-        (eval `(,(intern (format "liskk-kana-mode")) +1))
-        (setq-local liskk-internal-type 0))
-    (eval
-     `(progn
-        ,@(mapcar
-           (lambda (elm)
-             `(,(intern (format "liskk-%s-mode" (symbol-name elm))) -1))
-           liskk-internal-modes)))))
-
-(eval
- `(progn
-    ,@(mapcan
-       (lambda (elm)
-         (let ((sym (intern (format "liskk-%s-mode" (symbol-name elm)))))
-           `((defvar-local ,sym nil
-               ,(format "Non-nil if %s is enabled.
-Use the command to change this variable." (symbol-name sym)))
-             (defun ,sym (&optional arg)
-               ,(format "Internal mode for `liskk-mode' to insert %s." (symbol-name elm))
-               (setq ,sym
-                     (if (eq arg 'toggle)
-                         (not liskk-kana-mode)
-                       (< 0 (prefix-numeric-value arg))))
-               (if ,sym
-                   (progn
-                     (unless liskk-mode
-                       (liskk-mode 1) (,sym +1))
-                     ,@(mapcar
-                        (lambda (el)
-                          `(,(intern (format "liskk-%s-mode" (symbol-name el))) -1))
-                        (remove elm liskk-internal-modes)))
-                 (setq-local liskk-current-rule-node nil)
-                 (liskk-ov-discard liskk-ov-roman-fragment 'after-string))
-               (run-hooks 'liskk-kana-mode-hook
-                          (if liskk-kana-mode 'liskk-kana-mode-on-hook 'liskk-kana-mode-off-hook))
-               liskk-kana-mode)
-
-             (defvar ,(intern (format "liskk-%s-mode-hook" (symbol-name elm))) nil
-               ,(format "Hook run after entering or leaving `%s'.
-No problems result if this variable is not bound.
-`add-hook' automatically binds it.  (This is true for all hook variables.)"
-                        (symbol-name sym)))
-             (with-no-warnings
-               (add-minor-mode
-                ',sym 'nil ,(intern (format "liskk-%s-mode-map" (symbol-name elm))))))))
-       liskk-internal-modes)))
+  (cond
+   (liskk-mode
+    (unless liskk-initialize-p
+      (liskk-prepare-dict)
+      (liskk-compile-rule-tree-make 'roman)
+      (setq liskk-initialize-p t))
+    (add-hook 'pre-command-hook #'liskk--pre-command nil t)
+    (add-hook 'change-major-mode-hook #'liskk--clear-input nil t)
+    (unless (or liskk-kana-mode liskk-ascii-mode liskk-abbrev-mode)
+      (liskk-kana-mode 1)))
+   (t
+    (remove-hook 'pre-command-hook #'liskk--pre-command t)
+    (remove-hook 'change-major-mode-hook #'liskk--clear-input t)
+    (liskk--clear-input)
+    (when liskk-kana-mode (liskk-kana-mode -1))
+    (when liskk-ascii-mode (liskk-ascii-mode -1))
+    (when liskk-abbrev-mode (liskk-abbrev-mode -1))
+    (when liskk-debug-mode (liskk-debug-mode -1)))))
 
 (provide 'liskk)
 ;;; liskk.el ends here

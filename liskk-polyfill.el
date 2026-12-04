@@ -31,21 +31,6 @@
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;;
-;;  General list functions
-;;
-
-(defun leaf-mapcaappend (func seq &rest rest)
-  "Another implementation for `mapcan' for FUNC SEQ REST.
-`mapcan' uses `nconc', but Emacs-22 doesn't support it."
-  (declare (indent 2))
-  (apply #'append (apply #'mapcar func seq rest)))
-
-(unless (fboundp 'mapcan)
-  (defalias 'mapcan 'leaf-mapcaappend))
-
-
-;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-;;
 ;;  General alist functions
 ;;
 
@@ -97,7 +82,7 @@ OV-OR-OVS-OR-REGEXP can be an overlay, overlays or a regexp."
   (apply #'ov-make `(,point ,point ,buffer)))
 
 (defun liskk-ov-move-here (ov point &optional buffer shrink)
-  "Set the endpoints of OV to POINTin BUFFER.  see `ov-move'.
+  "Set the endpoints of OV to POINT in BUFFER.  See `ov-move'.
 If SHRINK is non-nil, OV will shrink 0 width."
   (apply #'ov-move
          `(,ov ,point ,(if shrink point (+ point (ov-length ov))) ,buffer)))
@@ -112,7 +97,8 @@ If SHRINK is non-nil, OV will shrink 0 width."
 ;;
 
 (defmacro liskk-ov-aset (sym property new)
-  "Update PROPERTY of OV as NEW using ASYM which contains currernt value.
+  "Update PROPERTY using NEW with the current value bound.
+SYM has the form (ASYM OV), where ASYM is the binding and OV is an overlay.
 
 \(fn (ASYM OV) PROPERTY NEW)"
   (declare (indent 2))

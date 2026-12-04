@@ -1,10 +1,10 @@
-;;; liskk-test.el ---                                -*- lexical-binding: t; -*-
+;;; liskk-test.el --- Tests for Liskk -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 2019  Naoya Yamashita
 
 ;; Author: Naoya Yamashita <conao3@gmail.com>
 ;; Maintainer: Naoya Yamashita <conao3@gmail.com>
-;; URL: https://github.com/conao3/leaf.el
+;; URL: https://github.com/conao3/liskk.el
 
 ;; This program is free software: you can redistribute it and/or modify
 ;; it under the terms of the Affero GNU General Public License as
@@ -22,279 +22,210 @@
 
 ;;; Commentary:
 
-;;
+;; Exercise Liskk through its active keymaps.
 
 ;;; Code:
 
 (require 'buttercup)
 (require 'liskk)
 
-;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-;;
-;;  Test utility
-;;
+(defmacro liskk-test-with-input (&rest body)
+  "Run BODY with Liskk active in an isolated selected buffer."
+  (declare (indent 0))
+  (let ((buffer (make-symbol "buffer")))
+    `(let ((,buffer (generate-new-buffer " *liskk input test*")))
+       (unwind-protect
+           (save-window-excursion
+             (switch-to-buffer ,buffer)
+             (liskk-mode 1)
+             ,@body)
+         (kill-buffer ,buffer)))))
 
-(defun liskk-debug-clean ()
-  (interactive)
-  (with-current-buffer (get-buffer-create liskk-debug-buffer-name)
-    (erase-buffer)))
+(defun liskk-test-type (keys)
+  "Run KEYS through the active keymaps."
+  (execute-kbd-macro (kbd keys)))
 
-(define-minor-mode liskk-debug-mode
-  "Debug mode for `liskk-mode'."
-  :require 'liskk
-  :lighter " liskk-debug"
-  :group 'liskk
-  :keymap `((,(kbd "M-<f12>") . liskk-debug-clean))
-  (if liskk-debug-mode
-      (or liskk-mode (liskk-mode +1))))
+(describe "Liskk input"
+  (before-each
+    (setq liskk-preface-dict-path-list nil
+          liskk-personal-dict-path nil
+          liskk-shared-dict-path-list nil
+          liskk-initialize-p nil))
 
-(defun liskk-test-input (keys)
-  "Return the buffer text after typing KEYS in `liskk-mode'."
-  (with-temp-buffer
-    (liskk-mode 1)
-    (mapc (lambda (key)
-            (let ((last-command-event key))
-              (liskk-self-insert 1)))
-          keys)
-    (unless (and liskk-kana-mode (not liskk-abbrev-mode))
-      (error "Kana mode is not active"))
-    (buffer-string)))
+  (it "inserts hiragana and preserves explicitly mapped spaces and capitals"
+    (liskk-test-with-input
+      (liskk-test-type "kyouhaiitenki z SPC zL SPC")
+      (expect (buffer-string) :to-equal "きょうはいいてんき　⇒ ")))
 
-;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-;;
-;;  Test definition
-;;
+  (it "converts doubled consonants and flushes a pending n on return"
+    (liskk-test-with-input
+      (liskk-test-type "kitten RET hye")
+      (expect (buffer-string) :to-equal "きってん\nひぇ")))
 
-(describe "A suite"
-  (it "contains a spec with an expectation"
-      (expect t :to-be t)))
+  (it "moves the preview after a committed small tsu"
+    (liskk-test-with-input
+      (liskk-test-type "tt")
+      (expect (buffer-string) :to-equal "っ")
+      (expect (overlay-start liskk--preview) :to-equal (point))))
 
-(describe "liskk-self-insert"
-  (before-all
-    (setq liskk-preface-dict-path-list nil)
-    (setq liskk-personal-dict-path
-          (expand-file-name "liskk-test-missing.L" temporary-file-directory))
-    (setq liskk-shared-dict-path-list nil))
+  (it "cancels a pending prefix without inserting text"
+    (liskk-test-with-input
+      (liskk-test-type "k C-g a")
+      (expect (buffer-string) :to-equal "あ")
+      (expect liskk--preview :to-be nil)
+      (expect (key-binding (kbd "C-g")) :to-be #'keyboard-quit)))
 
-  (it "inserts hiragana"
-    (expect (liskk-test-input "ka") :to-equal "か")
-    (expect (liskk-test-input "kyouhaiitenki") :to-equal "きょうはいいてんき"))
+  (it "keeps the major mode return and delete bindings while idle"
+    (liskk-test-with-input
+      (use-local-map (make-sparse-keymap))
+      (local-set-key (kbd "RET") #'ignore)
+      (local-set-key (kbd "DEL") #'ignore)
+      (expect (key-binding (kbd "RET")) :to-be #'ignore)
+      (expect (key-binding (kbd "DEL")) :to-be #'ignore)
+      (liskk-test-type "K")
+      (expect (key-binding (kbd "RET")) :to-be #'liskk-return)
+      (expect (key-binding (kbd "DEL")) :to-be #'liskk-backward-delete)))
 
-  (dolist (key '("q" "Q" "l" "L" "X" "/" "@"))
-    (it (format "inserts nothing for %s and stays in kana mode" key)
-      (expect (liskk-test-input key) :to-equal "")
-      (expect (liskk-test-input (concat key "ka")) :to-equal "か")
-      (expect (liskk-test-input (concat "a" key)) :to-equal "あ")
-      (expect (liskk-test-input (concat "ka" key "n" key "ka")) :to-equal "かんか")))
+  (it "edits a pending Roman prefix without deleting buffer text"
+    (liskk-test-with-input
+      (liskk-test-type "aky DEL a")
+      (expect (buffer-string) :to-equal "あか")))
 
-  (dolist (key (mapcar #'char-to-string " ABCDEFGHIJKMNOPRSTUVWYZ"))
-    (it (format "inserts %S as it is" key)
-      (expect (liskk-test-input key) :to-equal key)
-      (expect (liskk-test-input (concat "ka" key "ka")) :to-equal (concat "か" key "か"))
-      (expect (liskk-test-input (concat "n" key "ka")) :to-equal (concat "ん" key "か"))
-      (expect (liskk-test-input (concat "k" key "a")) :to-equal (concat key "あ"))))
+  (it "switches kana and Latin styles and updates the mode line"
+    (liskk-test-with-input
+      (liskk-test-type "qka")
+      (expect (liskk--lighter) :to-equal " liskk[カナ]")
+      (liskk-test-type "lASCII")
+      (expect (liskk--lighter) :to-equal " liskk[半英]")
+      (liskk-test-type "C-j LAB SPC")
+      (expect (liskk--lighter) :to-equal " liskk[全英]")
+      (liskk-test-type "C-j")
+      (liskk-toggle-halfwidth-kana)
+      (expect (liskk--lighter) :to-equal " liskk[半カナ]")
+      (liskk-test-type "ga C-j a")
+      (expect (buffer-string) :to-equal "カASCIIＡＢ　ｶﾞあ")
+      (expect (liskk--lighter) :to-equal " liskk[かな]")))
 
-  (it "keeps the rules that contain a space or a capital letter"
-    (expect (liskk-test-input "z ") :to-equal "　")
-    (expect (liskk-test-input "zL") :to-equal "⇒")))
+  (it "does not insert text for unimplemented symbol rules"
+    (liskk-test-with-input
+      (liskk-test-type "X@ka")
+      (expect (buffer-string) :to-equal "か")))
 
-(describe "liskk-compile-rule-tree-make"
-  (after-each
-    (setq liskk-rule-roman-kana-alist nil)
-    (liskk-compile-rule-tree-make 'roman))
+  (it "keeps input and modes local to each buffer"
+    (liskk-test-with-input
+      (liskk-test-type "K")
+      (let ((preview liskk--preview))
+        (with-temp-buffer
+          (expect (key-binding "a") :to-be #'self-insert-command)
+          (liskk-mode 1)
+          (liskk-latin-mode)
+          (liskk-mode -1)
+          (expect liskk-ascii-mode :to-be nil))
+        (expect liskk-kana-mode :to-be-truthy)
+        (expect liskk--preview :to-be preview)
+        (text-mode)
+        (expect liskk-mode :to-be nil)
+        (expect liskk-kana-mode :to-be nil)
+        (expect (overlay-buffer preview) :to-be nil))))
 
-  (it "applies the rules in `liskk-rule-roman-kana-alist'"
-    (setq liskk-rule-roman-kana-alist '((roman . (("hh" "h" "ッ") ("@" nil "＠")))))
-    (liskk-compile-rule-tree-make 'roman)
-    (expect (liskk-test-input "hha") :to-equal "ッは")
-    (expect (liskk-test-input "@") :to-equal "＠"))
+  (it "respects custom rules and removes them when the tree is rebuilt"
+    (liskk-test-with-input
+      (let ((tree (copy-tree liskk-rule-tree)))
+        (unwind-protect
+            (let ((liskk-rule-roman-kana-alist
+                   '((roman . (("hh" "h" "ッ") ("@" nil "＠") ("A" nil "甲"))))))
+              (liskk-compile-rule-tree-make 'roman)
+              (expect liskk-rule-tree :not :to-equal tree)
+              (liskk-test-type "hha@A")
+              (expect (buffer-string) :to-equal "ッは＠甲"))
+          (liskk-compile-rule-tree-make 'roman))
+        (expect liskk-rule-tree :to-equal tree)))))
 
-  (it "removes the previous rules"
-    (liskk-compile-rule-tree-make 'roman)
-    (let ((tree (copy-tree liskk-rule-tree)))
-      (setq liskk-rule-roman-kana-alist '((roman . (("A" nil "甲") ("kxq" nil "乙")))))
-      (liskk-compile-rule-tree-make 'roman)
-      (expect liskk-rule-tree :not :to-equal tree)
-      (setq liskk-rule-roman-kana-alist nil)
-      (liskk-compile-rule-tree-make 'roman)
-      (expect liskk-rule-tree :to-equal tree))))
+(defun liskk-test-dictionary (contents coding)
+  "Write dictionary CONTENTS using CODING, and return its filename."
+  (let ((file (make-temp-file "liskk-test-"))
+        (coding-system-for-write coding))
+    (write-region contents nil file nil 'silent)
+    file))
 
-(describe "liskk-mode"
-  (it "enables kana mode only in the current buffer"
-    (with-temp-buffer
-      (liskk-mode 1)
-      (expect liskk-kana-mode :to-be-truthy)
-      (with-temp-buffer
-        (expect liskk-kana-mode :not :to-be-truthy)
-        (expect (key-binding "a") :to-be #'self-insert-command))))
+(describe "SKK dictionary conversion"
+  (let (preface personal shared)
+    (before-each
+      (setq preface (liskk-test-dictionary
+                     "かんじ /漢字;annotation/感じ/\n" 'utf-8)
+            personal (liskk-test-dictionary
+                      "かんじ /感じ/幹事/\n" 'euc-jp)
+            shared (liskk-test-dictionary
+                    (concat ";; okuri-ari entries.\n"
+                            "かk /書/描/[く/掻/]/[き/欠/]/\n"
+                            ";; okuri-nasi entries.\n"
+                            "かんじ /幹事/寛治/\n"
+                            "emacs /エマックス/(concat \"A\\057B\\073C\")/\n"
+                            "Emacs /イーマックス/\n"
+                            "ほん /本/\n") 'utf-8)
+            liskk-preface-dict-path-list (list preface)
+            liskk-personal-dict-path personal
+            liskk-shared-dict-path-list (list shared)
+            liskk-initialize-p nil))
 
-  (it "keeps kana mode in the other buffers when it is turned off"
-    (with-temp-buffer
-      (liskk-mode 1)
-      (with-temp-buffer
-        (liskk-mode 1)
-        (liskk-mode -1)
-        (expect liskk-kana-mode :not :to-be-truthy))
-      (expect liskk-kana-mode :to-be-truthy)
-      (expect (key-binding "a") :to-be #'liskk-self-insert)))
+    (after-each
+      (mapc #'delete-file (list preface personal shared))
+      (mapc #'kill-buffer liskk--dict-buffers)
+      (setq liskk--dict-buffers nil))
 
-  (it "leaves kana mode when the major mode changes"
-    (with-temp-buffer
-      (liskk-mode 1)
-      (text-mode)
-      (expect liskk-mode :not :to-be-truthy)
-      (expect liskk-kana-mode :not :to-be-truthy))))
+    (it "cycles unique candidates in dictionary order and commits the selection"
+      (liskk-test-with-input
+        (liskk-test-type "Kanji SPC")
+        (expect (buffer-string) :to-equal "")
+        (expect liskk--candidates :to-equal '("漢字" "感じ" "幹事" "寛治"))
+        (liskk-test-type "x")
+        (expect (liskk--candidate) :to-equal "寛治")
+        (liskk-test-type "SPC SPC RET")
+        (expect (buffer-string) :to-equal "感じ")))
 
-;; (cort-deftest liskk/layout-make
-;;   '((:equal
-;;      (liskk-rule-layout-make
-;;       '(("`" "1" "2" "3" "4" "5" "6" "7" "8" "9" "0" "-" "^" "¥")
-;;         (    "q" "w" "e" "r" "t" "y" "u" "i" "o" "p" "@" "[")
-;;         (    "a" "s" "d" "f" "g" "h" "j" "k" "l" ";" ":" "]")
-;;         (    "z" "x" "c" "v" "b" "n" "m" "," "." "/" "\\")))
-;;      '(("`" "1" "2" "3" "4" "5" "6" "7" "8" "9" "0" "-" "^" [165])
-;;        (    "q" "w" "e" "r" "t" "y" "u" "i" "o" "p" "@" "[")
-;;        (    "a" "s" "d" "f" "g" "h" "j" "k" "l" ";" ":" "]")
-;;        (    "z" "x" "c" "v" "b" "n" "m" "," "." "/" "\\")))))
+    (it "looks up okurigana and prefers exact suffix entries"
+      (liskk-test-with-input
+        (liskk-test-type "KaKu")
+        (expect liskk--candidates :to-equal '("掻" "書" "描"))
+        (liskk-test-type "SPC RET")
+        (expect (buffer-string) :to-equal "書く")))
 
-;; (cort-deftest liskk/rule
-;;   '((:equal
-;;      '(("a" nil "あ")
-;;        ("i" nil "い")
-;;        ("u" nil "う")
-;;        ("e" nil "え")
-;;        ("o" nil "お")
-;;        ("ka" nil "か")
-;;        ("ki" nil "き")
-;;        ("ku" nil "く")
-;;        ("ke" nil "け")
-;;        ("ko" nil "こ")
-;;        ("kya" nil "きゃ")
-;;        ("kyi" nil "きぃ")
-;;        ("kyu" nil "きゅ")
-;;        ("kye" nil "きぇ")
-;;        ("kyo" nil "きょ"))
-;;      (liskk-rule-roman-make '(""
-;;                               ("あ" "い" "う" "え" "お")
-;;                               ("k"
-;;                                ("か" "き" "く" "け" "こ")
-;;                                ("y"
-;;                                 ("きゃ" "きぃ" "きゅ" "きぇ" "きょ")))
-;;                               )))
-;;     (:equal
-;;      '(("a" nil "あ")
-;;        ("i" nil "い")
-;;        ("u" nil "う")
-;;        ("e" nil "え")
-;;        ("o" nil "お")
-;;        ("ka" nil "か")
-;;        ("ki" nil "き")
-;;        ("ku" nil "く")
-;;        ("ke" nil "け")
-;;        ("ko" nil "こ")
-;;        ("kya" nil "きゃ")
-;;        ("kyi" nil "きぃ")
-;;        ("kyu" nil "きゅ")
-;;        ("kye" nil "きぇ")
-;;        ("kyo" nil "きょ")
-;;        ("cha" nil "ちゃ")
-;;        ("chi" nil "ち")
-;;        ("chu" nil "ちゅ")
-;;        ("che" nil "ちぇ")
-;;        ("cho" nil "ちょ")
-;;        ("cya" nil "ちゃ")
-;;        ("cyi" nil "ちぃ")
-;;        ("cyu" nil "ちゅ")
-;;        ("cye" nil "ちぇ")
-;;        ("cyo" nil "ちょ")
-;;        ("xa" nil "ぁ")
-;;        ("xi" nil "ぃ")
-;;        ("xu" nil "ぅ")
-;;        ("xe" nil "ぇ")
-;;        ("xo" nil "ぉ")
-;;        ("xtu" nil "っ")
-;;        ("xtsu" nil "っ")
-;;        ("xya" nil "ゃ")
-;;        ("xyu" nil "ゅ")
-;;        ("xyo" nil "ょ")
-;;        ("xwa" nil "ゎ")
-;;        ("xwi" nil "ゐ")
-;;        ("xwe" nil "ゑ"))
-;;      (liskk-rule-roman-make '(""
-;;                               ("あ" "い" "う" "え" "お")
-;;                               ("k"
-;;                                ("か" "き" "く" "け" "こ")
-;;                                ("y"
-;;                                 ("きゃ" "きぃ" "きゅ" "きぇ" "きょ")))
-;;                               ("c"
-;;                                nil
-;;                                ("h"
-;;                                 ("ちゃ" "ち" "ちゅ" "ちぇ" "ちょ"))
-;;                                ("y"
-;;                                 ("ちゃ" "ちぃ" "ちゅ" "ちぇ" "ちょ")))
-;;                               ("x"
-;;                                ("ぁ" "ぃ" "ぅ" "ぇ" "ぉ")
-;;                                ("t"
-;;                                 (nil nil "っ" nil nil)
-;;                                 ("s"
-;;                                  (nil nil "っ" nil nil)))
-;;                                ("y"
-;;                                 ("ゃ" nil "ゅ" nil "ょ"))
-;;                                ("w"
-;;                                 ("ゎ" "ゐ" nil "ゑ" nil))))))
-;;     (:equal
-;;      '(("kk" "k" "っ") ("gg" "g" "っ") ("ss" "s" "っ"))
-;;      (liskk-rule-roman-repeat-make '("k" "g" "s")))
-;;     (:equal
-;;      '(nil nil nil nil
-;;            ((97 "a" nil "あ" nil)
-;;             (105 "i" nil "い" nil)
-;;             (117 "u" nil "う" nil)
-;;             (101 "e" nil "え" nil)
-;;             (111 "o" nil "お" nil)
-;;             (107 "k" nil nil
-;;                  ((107 "kk" "k" "っ" nil)
-;;                   (97 "ka" nil "か" nil)
-;;                   (105 "ki" nil "き" nil)
-;;                   (117 "ku" nil "く" nil)
-;;                   (101 "ke" nil "け" nil)
-;;                   (111 "ko" nil "こ" nil)
-;;                   (121 "y" nil nil
-;;                        ((97 "kya" nil "きゃ" nil)
-;;                         (105 "kyi" nil "きぃ" nil)
-;;                         (117 "kyu" nil "きゅ" nil)
-;;                         (101 "kye" nil "きぇ" nil)
-;;                         (111 "kyo" nil "きょ" nil)))))
-;;             (110 "n" nil "ん"
-;;                  ((110 "nn" nil "ん" nil)
-;;                   (97 "na" nil "な" nil)
-;;                   (105 "ni" nil "に" nil)))))
-;;      (let ((liskk-rule-tree '(nil nil nil nil nil)))
-;;       (mapc
-;;        (lambda (elm)
-;;          (liskk-compile-rule-tree-add liskk-rule-tree (car elm) elm))
-;;        (reverse '(("a" nil "あ")
-;;                   ("i" nil "い")
-;;                   ("u" nil "う")
-;;                   ("e" nil "え")
-;;                   ("o" nil "お")
-;;                   ("kk" "k" "っ")
-;;                   ("ka" nil "か")
-;;                   ("ki" nil "き")
-;;                   ("ku" nil "く")
-;;                   ("ke" nil "け")
-;;                   ("ko" nil "こ")
-;;                   ("kya" nil "きゃ")
-;;                   ("kyi" nil "きぃ")
-;;                   ("kyu" nil "きゅ")
-;;                   ("kye" nil "きぇ")
-;;                   ("kyo" nil "きょ")
-;;                   ("n" nil "ん")
-;;                   ("nn" nil "ん")
-;;                   ("na" nil "な")
-;;                   ("ni" nil "に")
-;;                   )))
-;;       liskk-rule-tree))))
+    (it "discards the selected candidate and keeps previous text on quit"
+      (liskk-test-with-input
+        (liskk-test-type "a Kanji SPC C-g i")
+        (expect (buffer-string) :to-equal "あい")
+        (expect liskk--preview :to-be nil)))
 
-;; (provide 'liskk-test)
+    (it "commits a candidate before processing the next printable key"
+      (liskk-test-with-input
+        (liskk-test-type "Hon SPC ka")
+        (expect (buffer-string) :to-equal "本か")))
+
+    (it "returns to kana after an abbreviation and reads escaped literals"
+      (liskk-test-with-input
+        (liskk-test-type "/emacs SPC SPC RET ka")
+        (expect (buffer-string) :to-equal "A/B;Cか")
+        (expect liskk-kana-mode :to-be-truthy)))
+
+    (it "matches abbreviation keys case-sensitively"
+      (liskk-test-with-input
+        (liskk-test-type "/Emacs SPC RET")
+        (expect (buffer-string) :to-equal "イーマックス")))
+
+    (it "commits an unmatched reading and accepts an unset personal dictionary"
+      (setq liskk-personal-dict-path nil)
+      (liskk-test-with-input
+        (liskk-test-type "Zou SPC RET")
+        (expect (buffer-string) :to-equal "ぞう")
+        (expect (length liskk--dict-buffers) :to-equal 2)))
+
+    (it "replaces stale dictionary buffers on reload"
+      (liskk-test-with-input
+        (let ((old (copy-sequence liskk--dict-buffers)))
+          (setq liskk-preface-dict-path-list nil)
+          (liskk-prepare-dict)
+          (expect (cl-some #'buffer-live-p old) :to-be nil)
+          (expect (liskk--dict-candidates "かんじ" nil)
+                  :to-equal '("感じ" "幹事" "寛治")))))))
+
 ;;; liskk-test.el ends here
