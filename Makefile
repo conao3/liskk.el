@@ -22,11 +22,18 @@ PACKAGE_NAME := liskk
 REPO_NAME    := liskk.el
 
 EMACS        ?= emacs
+CASK         ?= cask
 export EMACS
 ELS          := liskk-polyfill.el liskk-rule.el liskk.el
 
 GIT_HOOKS    := pre-commit
-BATCH_EMACS  = cask exec $(EMACS) -Q --batch -L .
+ifneq ($(strip $(CASK)),)
+DEV_DEPS     := .cask
+CASK_EXEC    := $(CASK) exec
+endif
+EMACS_LOAD_PATH_ARGS ?=
+BATCH_EMACS  = $(EMACS) -Q --batch -L . $(EMACS_LOAD_PATH_ARGS)
+DEV_EMACS    = $(CASK_EXEC) $(BATCH_EMACS)
 
 ##################################################
 
@@ -52,17 +59,17 @@ help:
 	$(info ========)
 	$(info   - make clean    # Clean compiled files, docker conf files)
 	$(info )
-	$(info This Makefile required `cask`)
+	$(info Set CASK= and EMACS_LOAD_PATH_ARGS to use cached dependencies offline)
 	$(info See https://github.com/$(REPO_USER)/$(REPO_NAME)#contribution)
 	$(info )
 
 ##############################
 
-build: .cask
+build:
 	$(BATCH_EMACS) --eval '(setq byte-compile-error-on-warn t)' -f batch-byte-compile $(ELS)
 
 .cask: Cask
-	cask install
+	$(CASK) install
 	touch $@
 
 CHECKDOC = (progn \
@@ -75,16 +82,16 @@ CHECKDOC = (progn \
           (kill-emacs 1))))) \
   (setq command-line-args-left nil))
 
-lint: .cask
-	$(BATCH_EMACS) -l package-lint \
+lint: $(DEV_DEPS)
+	$(DEV_EMACS) -l package-lint \
 	  --eval '(setq package-user-dir (format ".cask/%d.%d/elpa" emacs-major-version emacs-minor-version) package-lint-main-file (expand-file-name "liskk.el"))' \
 	  -f package-lint-batch-and-exit $(ELS)
-	$(BATCH_EMACS) -l checkdoc \
+	$(DEV_EMACS) -l checkdoc \
 	  --eval '$(CHECKDOC)' \
 	  $(ELS) tests/liskk-test.el
 
-test: build
-	$(BATCH_EMACS) -l tests/liskk-test.el -f buttercup-run
+test: build $(DEV_DEPS)
+	$(DEV_EMACS) -l tests/liskk-test.el -f cort-test-run
 
 clean:
 	rm -rf $(ELS:%.el=%.elc) .cask

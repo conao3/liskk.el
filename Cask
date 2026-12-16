@@ -6,5 +6,5 @@
 (package-file "liskk.el")
 
 (development
- (depends-on "buttercup")
+ (depends-on "cort")
  (depends-on "package-lint"))

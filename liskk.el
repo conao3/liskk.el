@@ -7,20 +7,19 @@
 ;; Keywords: i18n
 ;; Version: 0.1.0
 ;; URL: https://github.com/conao3/liskk.el
-;; Package-Requires: ((emacs "25.1") (ov "1.0.6"))
+;; Package-Requires: ((emacs "25.1"))
 
 ;; This program is free software: you can redistribute it and/or modify
-;; it under the terms of the Affero GNU General Public License as
+;; it under the terms of the GNU General Public License as
 ;; published by the Free Software Foundation, either version 3 of the
 ;; License, or (at your option) any later version.
 
 ;; This program is distributed in the hope that it will be useful, but
 ;; WITHOUT ANY WARRANTY; without even the implied warranty of
-;; MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the Affero
-;; GNU General Public License for more details.
+;; MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more details.
 
-;; You should have received a copy of the Affero GNU General Public
-;; License along with this program.  If not, see
+;; You should have received a copy of the GNU General Public License
+;; along with this program.  If not, see
 ;; <https://www.gnu.org/licenses/>.
 
 ;;; Commentary:
@@ -145,63 +144,24 @@ Non-nilであれば、指定された辞書を検索のためバッファに読�
 
 (defconst liskk-rule-roman-kana-base-alist
   `((roman . ,liskk-rule-roman-kana-base))
-  "The conversion rule roman to kana.
-
-alistは次の形式である:
-  <alist>     := nil | (<rule-cell>*)
-  <rule-cell> := (<method> . (<rule>*))
-  <rule>      := (<input> <next> <output>)
-  <method>    := [symbol]; 入力方法の識別のためのシンボル
-  <input>     := [string]; ルール実行のために必要な入力
-  <next>      := [string]; ルール実行後に遷移する状態
-  <output>    := [string]; ルール実行後に挿入される文字(列)(ひらがなで指定する)
-                   | [symbol]; 組み込み操作を実行するか、何も挿入しない
-
-<rule>の例:
-  (\"a\" nil \"あ\")
-  (\"ki\" nil \"き\")
-  (\"tt\" \"t\" \"っ\")
-  (\"q\" nil liskk-toggle-kana)
-
-  a  => あ
-  ki => き
-  tt => っt
-  q  => ひらがなとカタカナを切り替える")
+  "Built-in rules keyed by input method.
+Each rule is (KEYS NEXT OUTPUT), where KEYS is the typed string and NEXT
+is a string to carry over or nil.  OUTPUT can be a kana string, a
+no-argument function, or an undefined symbol that inserts nothing.")
 
 (defcustom liskk-rule-roman-kana-alist nil
   "Additional rules for Roman-to-kana conversion.
+This alist uses the same format as `liskk-rule-roman-kana-base-alist'.
+When the same key sequence appears in both lists, this list takes precedence.
 
-*状態遷移規則のリストで、ユーザの追加設定用の変数。
-
-この変数は、`liskk-rule-roman-kana-base-alist' と同じく、入力方法のシンボルを
-キーとするalistである。
-
-LISKK は起動時にこの 2 変数を編集して `liskk-rule-tree' を作成するが、
-`liskk-rule-roman-kana-alist' の規則は `liskk-rule-roman-kana-base-alist' の規則よりも
-優先される。
-
-ユーザは、追加したい規則を、例えば
-
-    (setq liskk-rule-roman-kana-alist
-      \\='((roman . ((\"hh\" \"h\" \"っ\")
-                 (\"@\" nil \"＠\")))))
-
-上記のように設定することができる。
-
-`@' で `＠' を入力したい場合は、`liskk-rule-roman-kana-alist' の `roman' の規則に
-
-    (\"@\" nil \"＠\")
-
-という要素を加える。
-
-もし、LISKK を起動した後で `liskk-rule-roman-kana-alist' を変更した場合、その設
-定を反映させるには次の式を評価する必要がある。
-
-    (liskk-compile-rule-tree-make \\='roman)"
+Function outputs are called only outside a conversion reading.
+Their return values are ignored, so use a string output for reading text.
+After changing this variable, call `liskk-compile-rule-tree-make' with
+the argument \\='roman to apply your changes."
   :type '(alist :key-type symbol
                 :value-type (repeat (list string
                                           (choice string (const nil))
-                                          (choice string symbol))))
+                                          (choice string symbol function))))
   :group 'liskk)
 
 
@@ -222,6 +182,7 @@ LISKK は起動時にこの 2 変数を編集して `liskk-rule-tree' を作成�
 (defvar-local liskk--roman "")
 (defvar-local liskk--preview nil)
 (defvar-local liskk--reading nil)
+(defvar-local liskk--abbrev-previous-kana-type nil)
 (defvar-local liskk--okuri-start nil)
 (defvar-local liskk--okuri-key nil)
 (defvar-local liskk--candidates nil)
@@ -330,16 +291,17 @@ LISKK は起動時にこの 2 変数を編集して `liskk-rule-tree' を作成�
                    (propertize preview 'face 'font-lock-warning-face)))))
 
 (defun liskk--finish-input ()
-  "Clear composition and return from abbreviation input if active."
+  "Clear composition and restore the previous kana style after abbreviation."
   (liskk--clear-input)
   (when liskk-abbrev-mode
-    (liskk-kana-mode 1)))
+    (liskk--set-kana-style liskk--abbrev-previous-kana-type)))
 
 (defun liskk--pre-command ()
   "Clear pending input before leaving the composition."
   (unless (memq this-command '(liskk-self-insert liskk-return
                                 liskk-backward-delete liskk-cancel
-                                liskk-select-candidate liskk-register-word))
+                                liskk-select-candidate liskk-register-word
+                                liskk-cycle-kana))
     (liskk--finish-input)))
 
 (defun liskk--emit-kana (text)
@@ -350,19 +312,20 @@ LISKK は起動時にこの 2 変数を編集して `liskk-rule-tree' を作成�
                 text
               (japanese-katakana text (= liskk-internal-type 2))))))
 
+(defun liskk-set-henkan-point-subr ()
+  "Start a kana reading at point."
+  (setq liskk--reading ""))
+
 (defun liskk-kana-insert (node)
   "Apply the output and continuation of Roman rule NODE."
   (let ((next (nth 2 node))
         (output (nth 3 node)))
     (cond
      ((stringp output) (liskk--emit-kana output))
-     ((not liskk--reading)
-      (pcase output
-        ('liskk-toggle-kana (liskk-toggle-kana))
-        ('liskk-latin-mode (liskk-latin-mode))
-        ('liskk-jisx0208-latin-mode (liskk-jisx0208-latin-mode))
-        ('liskk-set-henkan-point-subr (setq liskk--reading ""))
-        ('liskk-abbrev-mode (liskk-abbrev-mode 1)))))
+     ((and (not liskk--reading) (functionp output))
+      (if (eq output 'liskk-abbrev-mode)
+          (liskk-abbrev-mode 1)
+        (funcall output))))
     (when next
       (mapc #'liskk-kana-input next))))
 
@@ -378,9 +341,12 @@ LISKK は起動時にこの 2 変数を編集して `liskk-rule-tree' を作成�
       (liskk--clear-roman)
       (liskk-kana-insert next))
      (liskk-current-rule-node
-      (liskk--clear-roman)
-      (liskk-kana-insert state)
-      (liskk-kana-input key))
+      (let ((roman liskk--roman))
+        (liskk--clear-roman)
+        (if (nth 1 state)
+            (liskk-kana-insert state)
+          (liskk--emit-kana roman)))
+      (liskk--input-key key))
      (t (liskk--emit-kana (string key))))))
 
 (defun liskk--flush-roman ()
@@ -603,24 +569,18 @@ LISKK は起動時にこの 2 変数を編集して `liskk-rule-tree' を作成�
       (setf (nth 4 current-node)
             (append (if statep
                         (list (list nkey nstr nnext nout nil))
-                      (list (list nkey (char-to-string nkey) nil nil nil)))
+                      (list (list nkey nil nil nil nil)))
                     (nth 4 current-node)))
       (unless statep
         (liskk-compile-rule-tree-add (assoc nkey (nth 4 current-node)) nkeyrest node)))))
 
 (defun liskk-compile-rule-tree-make (method)
   "Compile the rules for METHOD into `liskk-rule-tree'.
-METHODの規則を木の形にコンパイルする。
-
-Treeは次の形式である:
-  <tree> := nil | (<key> <str> <next> <out> (<tree>*))
-  <key>  := nil | [char];   該当の木に遷移するキー
-  <str>  := nil | [string]; 該当の葉に遷移するために必要な全体のキー
-  <next> := nil | [string]; 該当の葉に遷移した後に遷移する状態
-  <out>  := nil | [string]; 該当の葉に遷移した時に挿入される文字(列)
-
-なお、<key>がnilの場合、その葉は根であり、
-<str>や<out>がnilの場合、その葉によって挿入される文字列はないことを示す。"
+Each node has the form (KEY KEYS NEXT OUTPUT CHILDREN).
+KEY is nil at the root; otherwise it is the most recent character.
+KEYS is the complete key sequence, or nil for a prefix-only node.
+NEXT is the carry-over string or nil.  OUTPUT is the rule action.
+CHILDREN is the list of nodes for the next character."
   (setq liskk-rule-tree (list nil nil nil nil nil))
   (mapc
    (lambda (elm)
@@ -895,31 +855,42 @@ Interpret SKK concat expressions containing only string literals as data."
   :group 'liskk
   (if liskk-abbrev-mode
       (progn
+        (unless liskk--abbrev-previous-kana-type
+          (setq liskk--abbrev-previous-kana-type
+                (if liskk-kana-mode liskk-internal-type 0)))
         (liskk--enter-mode 'abbrev)
         (setq liskk--reading "")
         (liskk--show-input))
+    (setq liskk--abbrev-previous-kana-type nil)
     (liskk--clear-input)))
+
+(defun liskk--set-kana-style (type)
+  "Enter kana mode and select kana style TYPE."
+  (liskk-kana-mode 1)
+  (setq liskk-internal-type type)
+  (force-mode-line-update))
 
 (defun liskk-hiragana-mode ()
   "Switch to hiragana input."
   (interactive)
-  (liskk-kana-mode 1))
+  (liskk--set-kana-style 0))
 
 (defun liskk-toggle-kana ()
   "Toggle between hiragana and katakana."
   (interactive)
-  (let ((type (if (and liskk-kana-mode (= liskk-internal-type 0)) 1 0)))
-    (liskk-kana-mode 1)
-    (setq liskk-internal-type type)
-    (force-mode-line-update)))
+  (liskk--set-kana-style (if (and liskk-kana-mode (= liskk-internal-type 0)) 1 0)))
 
 (defun liskk-toggle-halfwidth-kana ()
   "Toggle between hiragana and half-width katakana."
   (interactive)
-  (let ((type (if (and liskk-kana-mode (= liskk-internal-type 2)) 0 2)))
-    (liskk-kana-mode 1)
-    (setq liskk-internal-type type)
-    (force-mode-line-update)))
+  (liskk--set-kana-style (if (and liskk-kana-mode (= liskk-internal-type 2)) 0 2)))
+
+;;;###autoload
+(defun liskk-cycle-kana ()
+  "Cycle hiragana, katakana, and half-width katakana.
+From a non-kana input mode, switch to hiragana."
+  (interactive)
+  (liskk--set-kana-style (if liskk-kana-mode (mod (1+ liskk-internal-type) 3) 0)))
 
 (defun liskk-latin-mode ()
   "Switch to ASCII input."

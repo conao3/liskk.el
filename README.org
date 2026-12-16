@@ -26,7 +26,7 @@ A lightweight Japanese input method for Emacs, inspired by [[https://github.com/
 ** Requirements
 
 - Emacs 25.1 or later
-- [[https://github.com/emacsorphanage/ov][ov.el]] (overlay library)
+- Only the legacy =liskk-ov-*= compatibility helpers need [[https://github.com/emacsorphanage/ov][ov.el]].
 
 * Installation
 
@@ -85,7 +85,11 @@ Numbered candidate list opened with =TAB= (sample dictionary, =modus-operandi= t
 | =/emacs SPC= | Look up the abbreviation =emacs=. |
 
 Use =Q= to start a reading without capitalizing the first letter.
-Run =M-x liskk-toggle-halfwidth-kana= for half-width katakana.
+Run =M-x liskk-toggle-halfwidth-kana= to toggle half-width katakana, or
+=M-x liskk-cycle-kana= to cycle through hiragana, katakana, and half-width
+katakana without changing the standard key bindings.
+After committing or canceling a Latin abbreviation, Liskk restores the
+previous kana style. =C-j= still switches directly to hiragana.
 The mode line shows the current input style, for example =liskk[かな]=.
 When a reading has no match, Liskk opens a registration prompt if a personal
 dictionary is configured. Type the word and press =RET=. For okurigana,
@@ -97,13 +101,19 @@ Run =M-x liskk-mode= again to turn the mode off.
 
 ** Custom Conversion Rules
 
-You can extend the default roman-to-hiragana rules. Each rule is a list of the keys to type, the keys to carry over to the next input (or =nil=), and the string to insert:
+You can extend the default roman-to-hiragana rules. Each rule is a list of the keys to type, the keys to carry over to the next input (or =nil=), and the output (a string to insert or a function to call):
 
 #+begin_src emacs-lisp
 (setq liskk-rule-roman-kana-alist
   '((roman . (("hh" "h" "っ")
               ("@" nil "＠")))))
 #+end_src
+
+A function output is called without arguments outside a conversion reading;
+its return value is ignored. Use a string output to add text to a reading.
+An unfinished prefix with no complete rule is inserted literally when the
+next key does not match. For example, =k SPC= inserts a literal =k= and
+space, while =z SPC= still inserts a full-width space.
 
 The rules are read when you enable =liskk-mode= for the first time in an Emacs session. To apply later changes, evaluate this form, which rebuilds the rules:
 
@@ -132,10 +142,16 @@ and learning.
 
 Contributions are welcome. Feel free to open issues or submit pull requests on [[https://github.com/conao3/liskk.el][GitHub]].
 
+Run =make build= for warning-strict byte compilation and =make test lint=
+for the Cort input and dictionary tests and the package and docstring checks.
+The latter targets use Cask by default. To run them offline, pass ~CASK=~ to =make=
+and supply the already-installed Cort, ANSI, and package-lint directories
+with =EMACS_LOAD_PATH_ARGS= (one =-L= per directory).
+
 * License
 
 #+begin_example
-Affero General Public License Version 3 (AGPLv3)
+GNU General Public License v3.0 or later (GPL-3.0-or-later)
 Copyright (c) Naoya Yamashita - https://conao3.com
 https://github.com/conao3/liskk.el/blob/master/LICENSE
 #+end_example

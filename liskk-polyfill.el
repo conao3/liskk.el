@@ -1,4 +1,4 @@
-;;; liskk-polyfill.el --- Keyboard layout for liskk      -*- lexical-binding: t; -*-
+;;; liskk-polyfill.el --- Legacy compatibility helpers for Liskk -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 2019  Naoya Yamashita
 
@@ -6,27 +6,34 @@
 ;; Maintainer: Naoya Yamashita <conao3@gmail.com>
 
 ;; This program is free software: you can redistribute it and/or modify
-;; it under the terms of the Affero GNU General Public License as
+;; it under the terms of the GNU General Public License as
 ;; published by the Free Software Foundation, either version 3 of the
 ;; License, or (at your option) any later version.
 
 ;; This program is distributed in the hope that it will be useful, but
 ;; WITHOUT ANY WARRANTY; without even the implied warranty of
-;; MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the Affero
-;; GNU General Public License for more details.
+;; MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more details.
 
-;; You should have received a copy of the Affero GNU General Public
-;; License along with this program.  If not, see
+;; You should have received a copy of the GNU General Public License
+;; along with this program.  If not, see
 ;; <https://www.gnu.org/licenses/>.
 
 ;;; Commentary:
 
-;; liskk is yat another ddskk
-;; liskk-polyfill provide keyboard translation
+;; Compatibility helpers for older configurations.  Only the legacy
+;; overlay helpers require the optional ov package.
 
 ;;; Code:
 
-(require 'ov)
+(declare-function ov "ext:ov")
+(declare-function ov-regexp "ext:ov")
+(declare-function ov-p "ext:ov")
+(declare-function ov-set "ext:ov")
+(declare-function ov-make "ext:ov")
+(declare-function ov-length "ext:ov")
+(declare-function ov-move "ext:ov")
+(declare-function ov-clear "ext:ov")
+(declare-function ov-val "ext:ov")
 
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
@@ -46,6 +53,7 @@
   "Discard overlay PROPERTIES.
 OV-OR-OVS-OR-REGEXP can be an overlay, overlays or a regexp."
   (when ov-or-ovs-or-regexp
+    (require 'ov)
     (unless (and ov-or-ovs-or-regexp properties)
       (error "Arguments are OV and PROPERTIES"))
     (when (listp (car-safe properties))
@@ -73,22 +81,26 @@ OV-OR-OVS-OR-REGEXP can be an overlay, overlays or a regexp."
 ;;
 
 (defun liskk-ov-here (point &rest properties)
-  "Make an overlay on POINT with PROPERTIES.  see `ov'."
+  "Make an overlay on POINT with PROPERTIES.  See `ov'."
+  (require 'ov)
   (apply #'ov `(,point ,point ,@properties)))
 
 (defalias 'liskk-ov-create-here 'liskk-ov-make-here)
 (defun liskk-ov-make-here (point &optional buffer)
-  "Create a new overlay at POINT in BUFFER and return it.  see `ov-make'."
+  "Create a new overlay at POINT in BUFFER and return it.  See `ov-make'."
+  (require 'ov)
   (apply #'ov-make `(,point ,point ,buffer)))
 
 (defun liskk-ov-move-here (ov point &optional buffer shrink)
   "Set the endpoints of OV to POINT in BUFFER.  See `ov-move'.
-If SHRINK is non-nil, OV will shrink 0 width."
+If SHRINK is non-nil, OV shrinks to zero width."
+  (require 'ov)
   (apply #'ov-move
          `(,ov ,point ,(if shrink point (+ point (ov-length ov))) ,buffer)))
 
 (defun liskk-ov-clear-here (point)
-  "Clear overlays on POINT.  see `ov-clear'."
+  "Clear overlays on POINT.  See `ov-clear'."
+  (require 'ov)
   (apply #'ov-clear `(,point ,point)))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
@@ -100,7 +112,7 @@ If SHRINK is non-nil, OV will shrink 0 width."
   "Update PROPERTY using NEW with the current value bound.
 SYM has the form (ASYM OV), where ASYM is the binding and OV is an overlay.
 
-\(fn (ASYM OV) PROPERTY NEW)"
+\\(fn (ASYM OV) PROPERTY NEW)"
   (declare (indent 2))
   (let ((asym (car sym))
         (ov   (cadr sym)))
