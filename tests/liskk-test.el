@@ -412,4 +412,90 @@
     (cl-assert (equal (buffer-string) "エマックスカｶﾞ"))
     (cl-assert (equal (liskk--lighter) " liskk[半カナ]"))))
 
+(liskk-test-case retries-uppercase-key-through-new-mode-after-a-prefix-command
+    dictionary
+  (liskk-test-with-input
+    (let ((liskk-rule-roman-kana-alist '((roman . (("la" nil "ら"))))))
+      (liskk-compile-rule-tree-make 'roman)
+      (liskk-test-type "lABC C-j nHon SPC RET")
+      (cl-assert (equal (buffer-string) "ABCん本"))
+      (cl-assert liskk-kana-mode))))
+
+(liskk-test-case flushes-complete-non-string-prefix-rules-without-literal-text
+    input
+  (liskk-test-with-input
+    (let ((liskk-rule-roman-kana-alist
+           '((roman . (("@" nil (lambda () (insert "!")))
+                       ("@a" nil "甲")
+                       ("%" nil nil)
+                       ("%a" nil "乙"))))))
+      (liskk-compile-rule-tree-make 'roman)
+      (liskk-test-type "@ RET % RET Q @ RET")
+      (cl-assert (equal (buffer-string) "!\n\n")))))
+
+(liskk-test-case saves-to-empty-or-ascii-personal-dictionary
+    dictionary
+  (liskk-test-with-input
+    (liskk-test-write-dictionary liskk-personal-dict-path "" 'utf-8)
+    (liskk-test-type "Sentaku SPC SPC RET")
+    (cl-assert (equal (liskk--dict-candidates "せんたく" nil) '("洗濯" "選択")))
+    (liskk-prepare-dict)
+    (cl-assert (equal (liskk--dict-candidates "せんたく" nil) '("洗濯" "選択")))
+    (liskk-test-write-dictionary
+     liskk-personal-dict-path
+     ";; okuri-ari entries.\n;; okuri-nasi entries."
+     'utf-8)
+    (liskk-test-type "Hon SPC RET")
+    (with-temp-buffer
+      (liskk--read-dictionary-file liskk-personal-dict-path)
+      (cl-assert (string-match-p "^ほん /本/$" (buffer-string))))))
+
+(liskk-test-case rejects-atomic-personal-dictionary-save-on-conflict-or-encoding
+    dictionary
+  (let* ((file (file-truename liskk-personal-dict-path))
+         (dir (file-name-directory file))
+         (original (with-temp-buffer
+                     (liskk--read-dictionary-file file)
+                     (buffer-string))))
+    ;; Unencodable character in EUC-JP personal dictionary
+    (cl-assert
+     (condition-case nil
+         (progn (liskk--remember-candidate "えもじ" nil "😀") nil)
+       (error t)))
+    (cl-assert (null (file-locked-p file)))
+    (cl-assert (null (directory-files dir nil "\\`\\.liskk-")))
+    (with-temp-buffer
+      (liskk--read-dictionary-file file)
+      (cl-assert (equal (buffer-string) original)))
+    ;; Concurrent modification during atomic write
+    (let ((real-stamp (symbol-function 'liskk--dictionary-file-stamp))
+          (calls 0))
+      (liskk-test-replace-function liskk--dictionary-file-stamp
+          (lambda (path)
+            (setq calls (1+ calls))
+            (when (= calls 2)
+              (liskk-test-write-dictionary file "がいぶ /外部/\n" 'euc-jp))
+            (funcall real-stamp path))
+        (cl-assert
+         (condition-case nil
+             (progn (liskk--remember-candidate "せんたく" nil "洗濯") nil)
+           (user-error t)))))
+    (cl-assert (null (file-locked-p file)))
+    (cl-assert (null (directory-files dir nil "\\`\\.liskk-")))
+    (with-temp-buffer
+      (liskk--read-dictionary-file file)
+      (cl-assert (equal (buffer-string) "がいぶ /外部/\n")))
+    ;; Modified visiting buffer blocks save
+    (let ((visiting (find-file-noselect file)))
+      (unwind-protect
+          (with-current-buffer visiting
+            (goto-char (point-max))
+            (insert "へんしゅう /編集/\n")
+            (cl-assert
+             (condition-case nil
+                 (progn (liskk--remember-candidate "せんたく" nil "洗濯") nil)
+               (user-error t))))
+        (with-current-buffer visiting (set-buffer-modified-p nil))
+        (kill-buffer visiting)))))
+
 ;;; liskk-test.el ends here

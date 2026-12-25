@@ -351,11 +351,13 @@ the argument \\='roman to apply your changes."
 
 (defun liskk--flush-roman ()
   "Commit pending Roman input using its rule or literal spelling."
-  (let ((out (nth 3 liskk-current-rule-node))
+  (let ((state liskk-current-rule-node)
         (roman liskk--roman))
     (liskk--clear-roman)
     (unless (equal roman "")
-      (liskk--emit-kana (if (stringp out) out roman)))))
+      (if (nth 1 state)
+          (liskk-kana-insert state)
+        (liskk--emit-kana roman)))))
 
 (defun liskk--dictionary-key ()
   "Return the SKK key for the current reading."
@@ -449,12 +451,14 @@ the argument \\='roman to apply your changes."
 (defun liskk--kana-key (key)
   "Process KEY, including conversion points and okurigana."
   (let ((lower (downcase key))
-        (old-okuri (liskk--okuri)))
-    (if (and (<= ?A key ?Z)
-             (not (assoc key (nth 4 (or liskk-current-rule-node liskk-rule-tree))))
+        (old-okuri (liskk--okuri))
+        (fallback (and liskk-current-rule-node
+                       (not (assoc key (nth 4 liskk-current-rule-node))))))
+    (if (and (not liskk-current-rule-node)
+             (<= ?A key ?Z)
+             (not (assoc key (nth 4 liskk-rule-tree)))
              (assoc lower (nth 4 liskk-rule-tree)))
         (progn
-          (liskk--flush-roman)
           (cond
            ((null liskk--reading) (setq liskk--reading ""))
            ((and (not liskk--okuri-start) (> (length liskk--reading) 0))
@@ -462,7 +466,8 @@ the argument \\='roman to apply your changes."
                   liskk--okuri-key lower)))
           (liskk-kana-input lower))
       (liskk-kana-input key))
-    (when (and liskk--okuri-start
+    (when (and (not fallback)
+               liskk--okuri-start
                (not liskk-current-rule-node)
                (or (null old-okuri) (equal old-okuri ""))
                (> (length liskk--reading) liskk--okuri-start))
@@ -722,7 +727,9 @@ Interpret SKK concat expressions containing only string literals as data."
         (insert ";; okuri-ari entries.\n;; okuri-nasi entries.\n")
         (goto-char (point-min)))
       (if (search-forward header nil t)
-          (forward-line 1)
+          (progn
+            (forward-line 1)
+            (unless (bolp) (insert "\n")))
         (goto-char (point-max))
         (unless (bolp) (insert "\n"))
         (insert header "\n"))
@@ -774,7 +781,13 @@ Interpret SKK concat expressions containing only string literals as data."
             (unwind-protect
                 (with-temp-buffer
                   (let* ((attributes (liskk--dictionary-file-stamp file))
-                         (coding (if attributes (liskk--read-dictionary-file file)
+                         (coding (if attributes
+                                     (let ((detected (liskk--read-dictionary-file file)))
+                                       (if (eq (coding-system-base detected) 'undecided)
+                                           (if (integerp (coding-system-eol-type detected))
+                                               (coding-system-change-text-conversion detected 'utf-8)
+                                             'utf-8-unix)
+                                         detected))
                                    'utf-8-unix)))
                     (set-buffer-modified-p nil)
                     (liskk--update-dict-entry key okuri word)
