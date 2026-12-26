@@ -1,0 +1,27 @@
+{
+  "base": "42068a756e4303fa6194940214fa627e66571ae7",
+  "environment": "Codex Cloud Debian 13 x86_64, GNU Emacs 30.1, local dependencies, warm after one preflight",
+  "cort": "8c32160e9462d5214a5c2b9526a1b1c6bed13985",
+  "ansi": "584be727097c9e34638d8c6161560de60202fb18",
+  "command": "make test CASK= EMACS_LOAD_PATH_ARGS=\"-L /tmp/26762-cort -L /tmp/26762-ansi\"",
+  "clock": "perf_counter_ns around make including byte compilation",
+  "wall_ns": [
+    821877899,
+    761441352,
+    711754670,
+    644745778,
+    715805042,
+    682272868,
+    661141134,
+    646654182,
+    623075337,
+    646562593
+  ],
+  "median_ns": 671707001.0,
+  "runs": 10,
+  "passed_per_run": 36,
+  "failed_total": 0,
+  "errors_total": 0,
+  "nonzero_exits": 0,
+  "observed_flakes": 0
+}

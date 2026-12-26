@@ -1,0 +1,74 @@
+Public top-level declarations by file, excluding double-hyphen internals.
+Minor modes also expose the mode variable and generated hooks.
+
+liskk-polyfill.el
+defalias liskk-alist-get
+defun liskk-ov-discard (ov-or-ovs-or-regexp &rest properties)
+defun liskk-ov-here (point &rest properties)
+defalias liskk-ov-create-here
+defun liskk-ov-make-here (point &optional buffer)
+defun liskk-ov-move-here (ov point &optional buffer shrink)
+defun liskk-ov-clear-here (point)
+defmacro liskk-ov-aset (sym property new)
+provide liskk-polyfill
+liskk-rule.el
+defun liskk-rule-layout-make (layout)
+defconst liskk-rule-us
+defconst liskk-rule-jis
+defun liskk-rule-roman-make (tree &optional basestr)
+defun liskk-rule-roman-repeat-make (lst)
+defun liskk-rule-same-char-make (lst)
+defconst liskk-rule-roman-kana-base
+provide liskk-rule
+liskk.el
+defgroup liskk
+defvar liskk-initialize-p
+defcustom liskk-mode-base-lighter
+defcustom liskk-kana-mode-lighter
+defcustom liskk-ascii-mode-lighter
+defcustom liskk-abbrev-mode-lighter
+defcustom liskk-dict-buffer-name
+defcustom liskk-debug-buffer-name
+defvar liskk-well-known-dictionary-name
+defcustom liskk-dict-download-url
+defcustom liskk-preface-dict-path-list
+defcustom liskk-personal-dict-path
+defcustom liskk-shared-dict-path-list
+defconst liskk-rule-roman-kana-base-alist
+defcustom liskk-rule-roman-kana-alist
+defvar liskk-mode
+defvar liskk-debug-mode
+defvar liskk-kana-mode
+defvar liskk-ascii-mode
+defvar liskk-abbrev-mode
+defvar liskk-rule-tree
+defvar-local liskk-internal-type
+defvar-local liskk-current-rule-node
+defvar liskk-mode-map
+defvar liskk-kana-mode-map
+defvar liskk-ascii-mode-map
+defvar liskk-abbrev-mode-map
+defun liskk-set-henkan-point-subr ()
+defun liskk-kana-insert (node)
+defun liskk-kana-input (key)
+defun liskk-register-word ()
+defun liskk-select-candidate ()
+defun liskk-self-insert (arg)
+defun liskk-return ()
+defun liskk-cancel ()
+defun liskk-backward-delete (arg)
+defun liskk-compile-rule-tree-add (current-node str node)
+defun liskk-compile-rule-tree-make (method)
+defun liskk-prepare-dict ()
+define-minor-mode liskk-debug-mode
+define-minor-mode liskk-kana-mode
+define-minor-mode liskk-ascii-mode
+define-minor-mode liskk-abbrev-mode
+defun liskk-hiragana-mode ()
+defun liskk-toggle-kana ()
+defun liskk-toggle-halfwidth-kana ()
+defun liskk-cycle-kana ()
+defun liskk-latin-mode ()
+defun liskk-jisx0208-latin-mode ()
+define-minor-mode liskk-mode
+provide liskk
