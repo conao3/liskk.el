@@ -535,6 +535,10 @@ the argument \\='roman to apply your changes."
    (liskk-current-rule-node
     (let ((prefix (substring liskk--roman 0 (max 0 (- (length liskk--roman) arg)))))
       (liskk--clear-roman)
+      (when (and (equal prefix "") liskk--okuri-start
+                 (= (length liskk--reading) liskk--okuri-start))
+        (setq liskk--okuri-start nil
+              liskk--okuri-key nil))
       (mapc #'liskk-kana-input prefix)))
    (liskk--reading
     (setq liskk--reading (substring liskk--reading
@@ -557,27 +561,18 @@ the argument \\='roman to apply your changes."
 (defun liskk-compile-rule-tree-add (current-node str node)
   "Add NODE and STR to CURRENT-NODE."
   (let* ((nkey     (aref str 0))
-         (nkeyrest (substring str 1))
-         (nstr     (nth 0 node))
-         (nnext    (nth 1 node))
-         (nout     (nth 2 node))
-         (statep   (= 1 (length str))))
-    (if (assoc nkey (nth 4 current-node))
+         (existing (assoc nkey (nth 4 current-node)))
+         (child (or existing (list nkey nil nil nil nil)))
+         (terminal (= 1 (length str))))
+    (unless existing
+      (push child (nth 4 current-node)))
+    (if terminal
         (progn
-          (if statep
-              (progn
-                (setf (nth 0 (assoc nkey (nth 4 current-node))) nkey)
-                (setf (nth 1 (assoc nkey (nth 4 current-node))) nstr)
-                (setf (nth 2 (assoc nkey (nth 4 current-node))) nnext)
-                (setf (nth 3 (assoc nkey (nth 4 current-node))) nout))
-            (liskk-compile-rule-tree-add (assoc nkey (nth 4 current-node)) nkeyrest node)))
-      (setf (nth 4 current-node)
-            (append (if statep
-                        (list (list nkey nstr nnext nout nil))
-                      (list (list nkey nil nil nil nil)))
-                    (nth 4 current-node)))
-      (unless statep
-        (liskk-compile-rule-tree-add (assoc nkey (nth 4 current-node)) nkeyrest node)))))
+          (setf (nth 1 child) (nth 0 node)
+                (nth 2 child) (nth 1 node)
+                (nth 3 child) (nth 2 node))
+          (and existing (nth 3 child)))
+      (liskk-compile-rule-tree-add child (substring str 1) node))))
 
 (defun liskk-compile-rule-tree-make (method)
   "Compile the rules for METHOD into `liskk-rule-tree'.
@@ -807,7 +802,36 @@ Interpret SKK concat expressions containing only string literals as data."
               (insert snapshot)
               (set-buffer-modified-p nil))))))))
 
+(defvar liskk--dict-state nil
+  "Ordered dictionary buffers, edit ticks and search bounds for cached lookups.")
+
+(defvar liskk--dict-cache nil
+  "Up to 32 recent successful dictionary lookups.")
+
 (defun liskk--dict-candidates (key okuri)
+  "Return independent SKK candidates for KEY, preferring those for OKURI."
+  (let (state)
+    (dolist (buffer liskk--dict-buffers)
+      (when (buffer-live-p buffer)
+        (with-current-buffer buffer
+          (push (list buffer (buffer-chars-modified-tick) (point-min) (point-max))
+                state))))
+    (unless (equal state liskk--dict-state)
+      (setq liskk--dict-state state
+            liskk--dict-cache nil)))
+  (let ((hit (assoc (cons key okuri) liskk--dict-cache)))
+    (if hit
+        (mapcar #'copy-sequence (cdr hit))
+      (let ((words (liskk--scan-dictionaries key okuri)))
+        (when words
+          (push (cons (cons (copy-sequence key) (copy-sequence okuri))
+                      (mapcar #'copy-sequence words))
+                liskk--dict-cache)
+          (when (nthcdr 32 liskk--dict-cache)
+            (setcdr (nthcdr 31 liskk--dict-cache) nil)))
+        words))))
+
+(defun liskk--scan-dictionaries (key okuri)
   "Return SKK candidates for KEY, preferring those for OKURI."
   (let ((pattern (concat "^" (regexp-quote key) "[ \t]+/"))
         words)

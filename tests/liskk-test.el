@@ -207,6 +207,54 @@
         (liskk-compile-rule-tree-make 'roman))
       (cl-assert (equal liskk-rule-tree tree)))))
 
+(liskk-test-case preserves-rule-extensions-on-terminal-override
+    input
+  (let ((root (make-list 5 nil)))
+    (cl-assert (null (liskk-compile-rule-tree-add root "na" '("na" nil "a"))))
+    (let* ((child (car (nth 4 root)))
+           (extensions (nth 4 child)))
+      (cl-assert (equal (liskk-compile-rule-tree-add root "n" '("n" nil "b")) "b"))
+      (cl-assert (eq child (car (nth 4 root))))
+      (cl-assert (eq extensions (nth 4 child))))))
+
+(liskk-test-case deletes-only-unfinished-okuri
+    dictionary
+  (liskk-test-with-input
+    (liskk-test-type "KaK DEL a")
+    (cl-assert (equal (liskk--dictionary-key) "かあ"))
+    (cl-assert (null (liskk--okuri)))
+    (cl-assert (null liskk--candidates))
+    (liskk-test-type "C-g KaKy DEL u")
+    (cl-assert (equal (liskk--dictionary-key) "かk"))
+    (cl-assert (equal (liskk--okuri) "く"))
+    (liskk-test-type "RET KaKk DEL a")
+    (cl-assert (equal (liskk--okuri) "っあ"))))
+
+(liskk-test-case isolates-cached-candidates-and-tracks-dictionaries
+    input
+  (let ((first (generate-new-buffer " *first*"))
+        (second (generate-new-buffer " *second*")))
+    (setq liskk--dict-buffers (list first second))
+    (with-current-buffer first (insert "key /a/[x/b/]/\n"))
+    (with-current-buffer second (insert "key /c/\n"))
+    (let* ((key (copy-sequence "key"))
+           (words (liskk--dict-candidates key "x")))
+      (cl-assert (equal words '("b" "a" "c")))
+      (aset key 0 ?z)
+      (aset (car words) 0 ?z)
+      (setcdr words nil))
+    (aset (car (liskk--dict-candidates "key" "x")) 0 ?z)
+    (cl-assert (equal (liskk--dict-candidates "key" "x") '("b" "a" "c")))
+    (cl-assert (equal (liskk--dict-candidates "key" nil) '("a" "c")))
+    (setq liskk--dict-buffers (list second first))
+    (cl-assert (equal (liskk--dict-candidates "key" nil) '("c" "a")))
+    (with-current-buffer second
+      (erase-buffer)
+      (insert "key /d/\n"))
+    (cl-assert (equal (liskk--dict-candidates "key" nil) '("d" "a")))
+    (kill-buffer second)
+    (cl-assert (equal (liskk--dict-candidates "key" nil) '("a")))))
+
 (liskk-test-case cycles-and-commits-unique-candidates-in-order
     dictionary
   (liskk-test-with-input
